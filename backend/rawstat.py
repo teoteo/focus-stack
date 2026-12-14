@@ -129,14 +129,44 @@ def pick_file(files: list[str]) -> str | None:
     return next((f for f in files if f.lower().endswith(RAW_EXT)), files[0] if files else None)
 
 
+# misure per l'esposizione dei light: percentile del canale più chiaro (più alto = più severo con riflessi e
+# punti chiari, ma il soggetto viene più scuro) o media (flat)
+STATS = {"highlights": "p99_5", "p99_9": "p99_9", "p99_99": "p99_99", "mean": "mean"}
+STAT_PERCENTILE = {"highlights": 99.5, "p99_9": 99.9, "p99_99": 99.99}
+
+
 def level(stats: dict, stat: str) -> float:
     """Livello usato per l'esposizione: "mean" = media del canale più chiaro (flat), "highlights" = 99,5°
-    percentile del canale più chiaro (light: le luci non devono bruciare)."""
-    key = "p99_5" if stat == "highlights" else "mean"
-    vals = [c[key] for c in (stats.get("channels") or {}).values() if c]
+    percentile del canale più chiaro (light: le luci non devono bruciare), "p99_9" e "p99_99" = 99,9° e 99,99°
+    (più severi: anche riflessi e punti chiari piccoli)."""
+    key = STATS.get(stat, "mean")
+    vals = [c.get(key) for c in (stats.get("channels") or {}).values() if c]
     if not vals:
         raise RawStatError(tr("Misura vuota"))
+    if any(v is None for v in vals):
+        raise RawStatError(tr("fs-rawstat è da aggiornare: python3 tools/rawstat/build.py"))
     return max(vals)
+
+
+def saturation(stats: dict) -> dict:
+    """Pixel saturi e massimo per canale ("burnt": pixel al livello di saturazione del sensore, che fs-rawstat
+    trova dal picco in cima all'istogramma; "max_pct": il pixel più chiaro, in % fra nero e bianco)."""
+    out: dict = {"channels": {}}
+    total = pixels = 0
+    for name, c in (stats.get("channels") or {}).items():
+        if not c:
+            continue
+        n = c.get("pixels") or 0
+        b = c.get("burnt")
+        if b is None:   # fs-rawstat vecchio: solo la quota
+            b = round((c.get("burnt_pct") or 0) * n / 100)
+        out["channels"][name] = {"saturated_pixels": int(b), "saturated_pct": round(100 * b / n, 4) if n else 0,
+                                 "max_pct": round(c.get("max") or 0, 2)}
+        total += b
+        pixels += n
+    out["saturated_pixels"] = int(total)
+    out["saturated_pct"] = round(100 * total / pixels, 4) if pixels else 0
+    return out
 
 
 def summary(stats: dict) -> dict:

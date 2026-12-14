@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import power, summary
+from .focuser import FocuserLost
 from .i18n import tr
 
 
@@ -92,6 +93,7 @@ def play_end_sound(ok: bool, times: int = 3) -> None:
 
 
 CAPTURE_RETRIES = 2     # nuovi tentativi dopo uno scatto fallito (prima dell'ultimo si ricollega la fotocamera)
+CAMERA_AUTO_RESUMES = 3   # riprese automatiche dopo che la fotocamera è sparita e tornata, per lo stesso scatto
 RETRY_WAIT_S = 3        # attesa prima del primo nuovo tentativo (poi 6 s)
 
 
@@ -112,6 +114,11 @@ class SequenceRunner:
         self._resume.set()
         self._stop = False
         self._hold_coils = False
+        # in pausa perché il focheggiatore è sparito dall'USB: main.focuser_watch riprende la sequenza quando torna
+        self.waiting_focuser = False
+        # in pausa perché la fotocamera è sparita dall'USB: main.camera_watch la ricollega e riprende la sequenza
+        self.waiting_camera = False
+        self._camera_auto_resumes = 0   # riprese automatiche per lo stesso scatto (vedi _capture)
 
     @property
     def busy(self) -> bool:
@@ -180,6 +187,17 @@ class SequenceRunner:
         if self._stop:
             raise asyncio.CancelledError
 
+    async def _focuser_lost(self, exc: Exception) -> None:
+        """Il focheggiatore è sparito dall'USB: pausa finché il server non lo ricollega (poi riprende da solo).
+        Lo scatto si ripete dalla stessa posizione."""
+        self.waiting_focuser = True
+        try:
+            self.pause(tr("{exc}. Lo ricollego appena torna e la sequenza riprende da sola dallo stesso scatto; "
+                          "controlla il cavo USB del focheggiatore", exc=exc))
+            await self._checkpoint()
+        finally:
+            self.waiting_focuser = False
+
     async def _reconnect(self, camera) -> bool:
         self._log(tr("Ricollego la fotocamera…"))
         try:
@@ -211,16 +229,20 @@ class SequenceRunner:
         ricollega la fotocamera e riprova dopo 6 s. Se non scatta ancora la sequenza va in PAUSA (non si
         ferma): si sistema la fotocamera, si preme Riprendi e lo scatto si ripete dalla stessa posizione."""
         last_exc: Exception | None = None
+        first_exc: Exception | None = None   # il primo errore dice perché (poi è solo «non connessa»)
         for attempt in range(CAPTURE_RETRIES + 1):
             try:
-                return await camera.capture(mode=p.capture_mode, dest_base=base, bulb_s=p.bulb_s,
-                                            mirror_s=p.mirror_delay_ms / 1000)
+                files = await camera.capture(mode=p.capture_mode, dest_base=base, bulb_s=p.bulb_s,
+                                             mirror_s=p.mirror_delay_ms / 1000)
+                self._camera_auto_resumes = 0
+                return files
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001  (errori di gphoto2 e della fotocamera)
                 if self._stop:
                     raise
                 last_exc = exc
+                first_exc = first_exc or exc
                 if attempt == CAPTURE_RETRIES:
                     break
                 wait = RETRY_WAIT_S * (attempt + 1)
@@ -235,6 +257,22 @@ class SequenceRunner:
                 self.status.message = ""
         if p.sound_on_end:
             play_end_sound(False, times=1)
+        # Sparita dall'USB (il ricollegamento non è riuscito): il server la ricollega appena la rivede e la
+        # sequenza riprende da sola. Al massimo CAMERA_AUTO_RESUMES volte per lo stesso scatto: una fotocamera che
+        # si ricollega ma non scatta (scheda piena, autofocus) aspetta l'utente.
+        if camera.gone and self._camera_auto_resumes < CAMERA_AUTO_RESUMES:
+            self._camera_auto_resumes += 1
+            self.waiting_camera = True
+            try:
+                self.pause(tr("fotocamera scollegata dal Mac ({exc}). La ricollego appena torna e la sequenza "
+                              "riprende da sola dallo stesso scatto; controlla che sia accesa, la batteria e il cavo "
+                              "USB", exc=first_exc))
+                await self._checkpoint()
+            finally:
+                self.waiting_camera = False
+            if not camera.connected:   # Riprendi premuto prima che tornasse
+                await self._reconnect(camera)
+            raise _RepeatShot
         self.pause(tr("la fotocamera non ha scattato dopo {n} tentativi ({exc}). Controlla che sia accesa e "
                       "collegata, batteria, scheda e messa a fuoco manuale (MF), poi premi Riprendi: lo scatto "
                       "si ripete dalla stessa posizione", n=CAPTURE_RETRIES + 1, exc=last_exc))
@@ -322,7 +360,12 @@ class SequenceRunner:
             approach = p.approach_position()
             if approach is not None:
                 self._log(tr("Compensazione gioco: passaggio da {pos}", pos=approach))
-                await focuser.move_to(approach, wait=True)
+                while True:
+                    try:
+                        await focuser.move_to(approach, wait=True)
+                        break
+                    except FocuserLost as exc:
+                        await self._focuser_lost(exc)
             for i, pos in enumerate(positions):
                 t0 = time.time()
                 self.status.index = i
@@ -335,30 +378,35 @@ class SequenceRunner:
                 while k < repeats:
                     await self._checkpoint()
                     self.status.repeat = k
-                    if need_move:
-                        await focuser.move_to(pos, wait=True)
-                        if self.status.live_ok:
-                            await self._end_live(camera)
-                        await self._checkpoint()
-                        await asyncio.sleep(p.settle_ms / 1000)
-                        need_move = False
-                    # Verifica che nessuno abbia mosso il motore (pulsanti fisici) durante l'attesa.
-                    await focuser.poll(with_temp=True)
-                    if focuser.position != pos or focuser.moving:
-                        self.pause(tr("movimento manuale rilevato ({actual} invece di {pos}). "
-                                      "Premi Riprendi per ripetere lo scatto", actual=focuser.position, pos=pos))
-                        await self._checkpoint()
-                        need_move = True
-                        continue  # torna alla posizione e ripete lo scatto
-                    if repeats > 1:
-                        base = folder / f"{safe_name}_{i + 1:04d}_{k + 1}" if download else None
-                    else:
-                        base = folder / f"{safe_name}_{i + 1:04d}" if download else None
-                    shot_time = now_iso()
                     try:
-                        files = await self._capture(camera, p, base)
-                    except _RepeatShot:
-                        need_move = True   # dopo la pausa: ricontrolla la posizione e ripete lo scatto
+                        if need_move:
+                            await focuser.move_to(pos, wait=True)
+                            if self.status.live_ok:
+                                await self._end_live(camera)
+                            await self._checkpoint()
+                            await asyncio.sleep(p.settle_ms / 1000)
+                            need_move = False
+                        # Verifica che nessuno abbia mosso il motore (pulsanti fisici) durante l'attesa.
+                        await focuser.poll(with_temp=True)
+                        if focuser.position != pos or focuser.moving:
+                            self.pause(tr("movimento manuale rilevato ({actual} invece di {pos}). "
+                                          "Premi Riprendi per ripetere lo scatto", actual=focuser.position, pos=pos))
+                            await self._checkpoint()
+                            need_move = True
+                            continue  # torna alla posizione e ripete lo scatto
+                        if repeats > 1:
+                            base = folder / f"{safe_name}_{i + 1:04d}_{k + 1}" if download else None
+                        else:
+                            base = folder / f"{safe_name}_{i + 1:04d}" if download else None
+                        shot_time = now_iso()
+                        try:
+                            files = await self._capture(camera, p, base)
+                        except _RepeatShot:
+                            need_move = True   # dopo la pausa: ricontrolla la posizione e ripete lo scatto
+                            continue
+                    except FocuserLost as exc:
+                        await self._focuser_lost(exc)
+                        need_move = True   # ricollegato: torna alla posizione e ripete lo scatto
                         continue
                     if frame["temperature_c"] is None and focuser.temperature is not None:
                         frame["temperature_c"] = round(focuser.temperature, 2)
@@ -507,6 +555,8 @@ def build_manifest(p: SequenceParams, ctx: dict, positions: list[int], repeats: 
         m["calibration"] = ctx["calibration"]
     if ctx.get("sensor"):        # profilo del sensore all'ISO della pila (analisi del sensore, percorso relativo)
         m["sensor"] = ctx["sensor"]
+    if ctx.get("exposure_check"):   # esposizione dei light calcolata con queste impostazioni: pixel saturi nei RAW
+        m["exposure_check"] = ctx["exposure_check"]
     m["frames"] = []
     m["extra"] = {}
     return m

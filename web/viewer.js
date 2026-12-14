@@ -551,8 +551,11 @@ function setAfSize(px, save = true) {
 function afSaveSettings(change) {
   const a = (lastState && lastState.settings && lastState.settings.autofocus) || {};
   const keys = ["mode", "roi_px", "coarse", "coarse_range", "coarse_step", "settle_ms", "overscan", "max_travel", "track"];
-  const body = Object.fromEntries(keys.filter((k) => k in a).map((k) => [k, a[k]]));
-  return post("/api/autofocus/settings", { ...body, ...change });
+  const body = Object.fromEntries(keys.filter((k) => k in a).map((k) => [k, Held.get(`af.${k}`, a[k])]));
+  const saving = post("/api/autofocus/settings", { ...body, ...change });
+  for (const [k, v] of Object.entries(change)) Held.set(`af.${k}`, v, saving);
+  renderAf();   // il pulsante cambia al clic, senza aspettare lo stato dal server
+  return saving;
 }
 
 function drawAfRoi() {
@@ -731,15 +734,16 @@ function renderAf() {
   $("af-panel").classList.toggle("hidden", !(afPanelOpen || busy));
   placeAfPanel();
   const cfg = (lastState && lastState.settings && lastState.settings.autofocus) || {};
-  const mode = a.mode || "precise";
+  const mode = Held.get("af.mode", a.mode || "precise");
+  const coarse = Held.get("af.coarse", !!cfg.coarse), track = Held.get("af.track", !!cfg.track);
   for (const b of document.querySelectorAll("[data-af-mode]")) {
     b.setAttribute("aria-pressed", String(b.dataset.afMode === mode));
     b.disabled = busy;
   }
-  $("af-coarse-chip").setAttribute("aria-pressed", String(!!cfg.coarse));
+  $("af-coarse-chip").setAttribute("aria-pressed", String(coarse));
   $("af-coarse-chip").disabled = busy;
   for (const b of document.querySelectorAll("[data-af-track]")) {
-    b.setAttribute("aria-pressed", String((b.dataset.afTrack === "1") === !!cfg.track));
+    b.setAttribute("aria-pressed", String((b.dataset.afTrack === "1") === track));
     b.disabled = busy;
   }
   const mused = (((a.modes || {})[mode]) || {}).used;
@@ -866,7 +870,7 @@ for (const b of document.querySelectorAll("[data-af-track]")) {
 }
 $("af-coarse-chip").onclick = () => {
   const cfg = (lastState && lastState.settings && lastState.settings.autofocus) || {};
-  afSaveSettings({ coarse: !cfg.coarse }).catch((e) => notice(e.message));
+  afSaveSettings({ coarse: !Held.get("af.coarse", !!cfg.coarse) }).catch((e) => notice(e.message));
 };
 $("af-start").onclick = async () => {
   const roi = afRoiRect();

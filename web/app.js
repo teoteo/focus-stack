@@ -1161,7 +1161,7 @@ function trackTopbar() {
 let remoteUrl = null;
 function renderRemote() {
   const r = S.remote || {}, want = !!(S.settings.remote && S.settings.remote.enabled);
-  $("r-enabled").checked = want;
+  $("r-enabled").checked = Held.get("remote", want);
   $("r-info").classList.toggle("hidden", !(r.running && r.url));
   $("r-error").textContent = want && !r.running && r.error ? r.error
     : want && r.running && !r.url ? t("Il Mac non sembra collegato a una rete locale.") : "";
@@ -1173,7 +1173,11 @@ function renderRemote() {
 }
 function bindRemote() {
   // in caso di errore la casella torna allo stato salvato al prossimo aggiornamento (renderRemote)
-  $("r-enabled").addEventListener("change", (e) => act(null, () => api("/api/remote", { enabled: e.target.checked })));
+  $("r-enabled").addEventListener("change", (e) => {
+    const on = e.target.checked, saving = api("/api/remote", { enabled: on });
+    Held.set("remote", on, saving);
+    act(null, () => saving);
+  });
   $("r-new").onclick = () => {
     if (!confirm(t("Creare un nuovo link? Quello attuale smetterà di funzionare."))) return;
     act($("r-new"), () => api("/api/remote", { enabled: true, new_link: true }), t("Nuovo link creato"));
@@ -1980,20 +1984,43 @@ function updateLibSel() {
   head.disabled = !all;
 }
 
+// pixel saturi e pixel più chiaro al tempo scelto, per canale, e i punti già verificati
+function expoSatHtml(e) {
+  const sat = e.saturation || {}, ch = sat.channels || {};
+  const parts = ["R", "G", "B"].filter((n) => ch[n]).map((n) => {
+    const v = ch[n];
+    return `${n} ${fmtInt(v.saturated_pixels)}${v.saturated_pixels ? ` (${fmtNum(v.saturated_pct, 4)} %)` : ""}`;
+  });
+  const maxes = ["R", "G", "B"].filter((n) => ch[n]).map((n) => `${n} ${fmtNum(Math.min(ch[n].max_pct, 100), 1)} %`);
+  let h = parts.length ? `<br>${escapeHtml(t("A {s}: pixel saturi {list} · pixel più chiaro {max}", { s: e.shutter, list: parts.join(" · "), max: maxes.join(" · ") }))}` : "";
+  if (sat.saturated_pixels > 0) {
+    const at = sat.position_steps != null && (e.checks || []).length > 1 ? " " + t("(a posizione {p})", { p: fmtInt(sat.position_steps) }) : "";
+    h += `<br><span class="warn-text">⚠ ${escapeHtml(t("{n} pixel già saturi nel RAW{at}: un riflesso o un punto molto chiaro brucia. Prova una misura più severa o un livello più basso; pochi pixel isolati possono essere pixel difettosi.", { n: fmtInt(sat.saturated_pixels), at }))}</span>`;
+  }
+  const checks = (e.checks || []).filter((x, i, a) => x.position_steps != null
+    && !a.slice(0, i).some((y) => y.position_steps === x.position_steps && y.shutter === x.shutter));
+  if (checks.length > 1) h += `<br><span class="muted">${escapeHtml(t("Punti misurati: {list}", { list: checks.map((x) => `${fmtInt(x.position_steps)} → ${x.shutter}`).join(" · ") }))}</span>`;
+  return h;
+}
+
 function renderCalibration(c, run) {
   const k = S.calibration || {}, busy = !!k.busy, cur = (key) => (c.settings && c.settings[key] && c.settings[key].current) || "—";
   refreshCalibration();
   const labels = { idle: t("Pronta"), exposing: t("Esposizione…"), running: t("In corso"), stopping: t("Arresto…"), done: t("Completata"), error: t("Errore") };
   const isExpo = k.state === "exposing" && !k.kind;
   // card esposizione dei light
-  setChip("x-chip", isExpo ? labels.exposing : k.exposure && !k.kind ? (k.exposure.within_tolerance ? t("Fatto") : t("Approssimata")) : "—",
-    isExpo ? "busy" : k.exposure && !k.kind ? (k.exposure.within_tolerance ? "ok" : "busy") : "");
-  $("x-start").disabled = busy || run || !!(S.sensor && S.sensor.busy) || !c.connected || !k.tool;
+  const xe = k.exposure && !k.kind ? k.exposure : null, xsat = xe && xe.saturation && xe.saturation.saturated_pixels > 0;
+  setChip("x-chip", isExpo ? labels.exposing : xe ? (xsat ? t("Pixel saturi") : xe.verify ? t("Verificato") : xe.within_tolerance ? t("Fatto") : t("Approssimata")) : "—",
+    isExpo ? "busy" : xe ? (!xsat && (xe.verify || xe.within_tolerance) ? "ok" : "busy") : "");
+  const xOff = busy || run || !!(S.sensor && S.sensor.busy) || !c.connected || !k.tool;
+  $("x-start").disabled = xOff;
+  $("x-verify").disabled = xOff || !k.last_exposure;
   $("x-stop").classList.toggle("hidden", !isExpo);
   if (!k.tool) $("x-result").textContent = t("Strumento di misura fs-rawstat mancante: python3 tools/rawstat/build.py");
   else if (!k.kind && (isExpo || k.exposure || k.state === "error")) {
     const hist = (k.history || []).map((h) => `${escapeHtml(h.shutter)} → ${fmtNum(h.level_pct, 1)} %`).join(" · ");
     $("x-result").innerHTML = `${escapeHtml(k.message || "")}${hist ? `<br><span class="muted">${hist}</span>` : ""}`
+      + (xe ? expoSatHtml(xe) : "")
       + (k.exposure && k.exposure.linear === false ? `<br><span class="warn-text">${escapeHtml(t("Misura su JPEG: valori stimati. Con il RAW la misura è esatta."))}</span>` : "");
   }
   // card frame di calibrazione
@@ -2044,6 +2071,7 @@ function bindCalibration() {
   $("k-stop").onclick = (e) => act(e.target, () => api("/api/calibration/stop"));
   $("x-stop").onclick = (e) => act(e.target, () => api("/api/calibration/stop"));
   $("x-start").onclick = (e) => act(e.target, () => api("/api/exposure/auto", { target_pct: num("x-target") || 85, stat: $("x-stat").value }));
+  $("x-verify").onclick = (e) => act(e.target, () => api("/api/exposure/auto", { target_pct: num("x-target") || 85, stat: $("x-stat").value, verify: true }));
   $("k-open").onclick = (e) => act(e.target, () => api("/api/calibration/open"));
   $("log-q").oninput = renderLog;
   $("log-level").onchange = renderLog;
@@ -2157,13 +2185,13 @@ function afModeSummary(u) {
 }
 function renderAfSettings() {
   const a = S.settings.autofocus || {}, v = S.autofocus || {}, calc = v.computed || {}, used = v.used || {};
-  const mode = v.mode || "precise", m = (v.modes || {})[mode] || {}, mset = m.set || {}, mdef = m.default || {}, mused = m.used || {};
+  const mode = Held.get("af.mode", v.mode || "precise"), m = (v.modes || {})[mode] || {}, mset = m.set || {}, mdef = m.default || {}, mused = m.used || {};
   $$("#af-mode button").forEach((b) => b.setAttribute("aria-checked", b.dataset.mode === mode));
   const fastBtn = document.querySelector("#af-mode button[data-mode=fast]");
   if (fastBtn.textContent !== AF_FAST()) fastBtn.textContent = AF_FAST();
   $("af-mode-help").textContent = afModeSummary(mused);
   $("af-mode-title").textContent = t("Parametri del modo «{m}»", { m: AF_MODE_NAMES[mode]() });
-  $$("#af-src button").forEach((b) => b.setAttribute("aria-checked", b.dataset.src === mused.source));
+  $$("#af-src button").forEach((b) => b.setAttribute("aria-checked", b.dataset.src === Held.get(`af.source.${mode}`, mused.source)));
   const setVal = (id, val) => { if (document.activeElement !== $(id)) $(id).value = val == null ? "" : val; };
   const setPh = (id, val) => { const ph = val != null ? fmtInt(val) : ""; if ($(id).placeholder !== ph) $(id).placeholder = ph; };
   for (const [id, key] of Object.entries(AF_MODE_FIELDS)) { setVal(id, mset[key]); setPh(id, mdef[key]); }
@@ -2173,9 +2201,10 @@ function renderAfSettings() {
     setVal(id, a[key]);
     setPh(id, key === "max_travel" ? (v.travel || {}).computed_max : calc[key]);
   }
-  $("af-coarse").checked = !!a.coarse;
-  $("af-coarse-row").classList.toggle("hidden", !a.coarse);
-  $("af-coarse-step-row").classList.toggle("hidden", !a.coarse);
+  const coarse = Held.get("af.coarse", !!a.coarse);
+  $("af-coarse").checked = coarse;
+  $("af-coarse-row").classList.toggle("hidden", !coarse);
+  $("af-coarse-step-row").classList.toggle("hidden", !coarse);
   const um = v.um_per_step || 0;
   const umTxt = (n) => (um && n ? t("= {um}", { um: fmtUm(n) }) : "&nbsp;");
   $("af-fine-um").innerHTML = umTxt(mused.fine_step);
@@ -2200,15 +2229,19 @@ function renderAfSettings() {
 // modeChange: parametri del modo attivo da cambiare ({} con reset=true: tutti al predefinito)
 async function saveAf(change, okMsg, modeChange = null, reset = false) {
   const a = S.settings.autofocus || {}, v = S.autofocus || {};
-  const keys = ["mode", "roi_px", "coarse", "coarse_range", "coarse_step", "settle_ms", "overscan", "max_travel"];
-  const body = Object.fromEntries(keys.filter((k) => k in a).map((k) => [k, a[k]]));
-  body.mode = v.mode || a.mode || "precise";
+  const keys = ["mode", "roi_px", "coarse", "coarse_range", "coarse_step", "settle_ms", "overscan", "max_travel", "track"];
+  const body = Object.fromEntries(keys.filter((k) => k in a).map((k) => [k, Held.get(`af.${k}`, a[k])]));
+  body.mode = Held.get("af.mode", v.mode || a.mode || "precise");
   if (modeChange) {
     const cur = reset ? {} : { ...(((v.modes || {})[body.mode] || {}).set || {}) };
     body.modes = { [body.mode]: { ...cur, ...modeChange } };
   }
+  const saving = api("/api/autofocus/settings", { ...body, ...change });
+  for (const k of ["mode", "coarse"]) if (k in change) Held.set(`af.${k}`, change[k], saving);
+  if (modeChange && "source" in modeChange) Held.set(`af.source.${body.mode}`, modeChange.source, saving);
+  renderAfSettings();   // il pulsante cambia al clic, senza aspettare il server
   return act(null, async () => {
-    await api("/api/autofocus/settings", { ...body, ...change });
+    await saving;
     const st = await api("/api/state", undefined, "GET");
     S.settings = st.settings; S.autofocus = st.autofocus;
     renderAfSettings();

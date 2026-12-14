@@ -1097,5 +1097,19 @@
  "RGB": "RGB",
  "Rosso, verde e blu uno accanto all'altro (parade)": "Rot, Grün und Blau nebeneinander (Parade)",
  "RGB affiancati": "RGB-Parade",
- "In orizzontale la posizione nell'immagine, come si vede; in verticale il livello (0–100 %). Una luce non uniforme fa una cresta inclinata o curva.": "Waagerecht die Position im Bild, wie angezeigt; senkrecht der Pegel (0–100 %). Ungleichmäßiges Licht ergibt einen schrägen oder gebogenen Kamm."
+ "In orizzontale la posizione nell'immagine, come si vede; in verticale il livello (0–100 %). Una luce non uniforme fa una cresta inclinata o curva.": "Waagerecht die Position im Bild, wie angezeigt; senkrecht der Pegel (0–100 %). Ungleichmäßiges Licht ergibt einen schrägen oder gebogenen Kamm.",
+ "(a posizione {p})": "(bei Position {p})",
+ "A {s}: pixel saturi {list} · pixel più chiaro {max}": "Bei {s}: gesättigte Pixel {list} · hellstes Pixel {max}",
+ "Dopo ogni misura compaiono i pixel già saturi nel RAW al tempo scelto, per canale, e il pixel più chiaro. Pochi pixel isolati possono essere pixel difettosi del sensore. Il risultato va nel sequence.json delle pile scattate con la stessa fotocamera, ISO, diaframma e tempo.": "Nach jeder Messung erscheinen die bei der gewählten Zeit bereits im RAW gesättigten Pixel, pro Kanal, und das hellste Pixel. Wenige einzelne Pixel können defekte Sensorpixel sein. Das Ergebnis kommt in die sequence.json der Stapel, die mit derselben Kamera, ISO, Blende und Zeit aufgenommen werden.",
+ "Luci forti (99,9° percentile)": "Starke Lichter (99,9. Perzentil)",
+ "Pixel saturi": "Gesättigte Pixel",
+ "Punti misurati: {list}": "Gemessene Stellen: {list}",
+ "Punti più chiari (99,99° percentile)": "Hellste Punkte (99,99. Perzentil)",
+ "Rifà la misura nella posizione attuale del focheggiatore, partendo dal tempo calcolato: il tempo può solo accorciarsi": "Misst erneut an der aktuellen Position des Fokussierers, ausgehend von der berechneten Zeit: sie kann nur kürzer werden",
+ "Un riflesso sfocato a metà pila è più debole di quando va a fuoco. Dopo il calcolo porta il focheggiatore dove il riflesso o il punto più chiaro è a fuoco e premi «Verifica in questo punto»: se lì le luci superano l'obiettivo il tempo si accorcia, altrimenti resta quello. Si può ripetere in più punti; vale il più chiaro.": "Ein unscharfer Reflex in der Mitte des Stapels ist schwächer als scharf gestellt. Nach der Berechnung den Fokussierer dorthin bringen, wo der Reflex oder der hellste Punkt scharf ist, und „An dieser Stelle prüfen“ drücken: übersteigen die Lichter dort das Ziel, wird die Zeit kürzer, sonst bleibt sie. Das lässt sich an mehreren Stellen wiederholen; es zählt die hellste.",
+ "Verifica in questo punto": "An dieser Stelle prüfen",
+ "Verificato": "Geprüft",
+ "più alto il percentile, più protegge riflessi e punti chiari, ma il soggetto viene più scuro": "je höher das Perzentil, desto besser geschützt sind Reflexe und helle Punkte, aber das Motiv wird dunkler",
+ "{n} pixel già saturi nel RAW{at}: un riflesso o un punto molto chiaro brucia. Prova una misura più severa o un livello più basso; pochi pixel isolati possono essere pixel difettosi.": "{n} Pixel bereits im RAW gesättigt{at}: ein Reflex oder ein sehr heller Punkt brennt aus. Versuche eine strengere Messung oder einen niedrigeren Pegel; wenige einzelne Pixel können defekte Pixel sein.",
+ "«Luci» ignora lo 0,5 % più chiaro dei pixel: un riflesso o un pelo lucido può bruciare senza che la misura lo veda. Con «Luci forti» e «Punti più chiari» conta lo 0,1 % e lo 0,01 %: protegge di più, ma un solo riflesso può far scurire tutto il soggetto, con più rumore.": "„Lichter“ ignoriert die hellsten 0,5 % der Pixel: ein Reflex oder ein glänzendes Haar kann ausbrennen, ohne dass die Messung es sieht. „Starke Lichter“ und „Hellste Punkte“ ignorieren nur 0,1 % und 0,01 %: sie schützen mehr, aber ein einziger Reflex kann das ganze Motiv dunkler machen, mit mehr Rauschen."
 }

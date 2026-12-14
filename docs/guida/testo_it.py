@@ -374,6 +374,10 @@ l'app non le alimenta durante la sequenza, sotto compare un avviso arancione (ca
   riprova ancora. Se non basta, la sequenza <b>va in pausa</b> (non si ferma) e il messaggio dice cosa controllare:
   sistema la fotocamera (batteria, cavo, scheda) e premi <span class="ui">Riprendi</span>. L'app ricollega la fotocamera,
   torna alla stessa posizione e ripete lo scatto; le foto continuano nella stessa cartella.</li>
+<li><b>Se la fotocamera o il focheggiatore spariscono dall'USB</b> (cavo mosso, batteria, calo di alimentazione) la
+  sequenza va in pausa, un avviso in alto lo segnala e l'app li ricollega da sola appena tornano: la pila riprende dallo
+  stesso scatto. Aspetta te solo se il focheggiatore si è staccato durante un movimento e la posizione non torna: controlla
+  la slitta e premi <span class="ui">Riprendi</span>.</li>
 <li><b>Il Mac non va in stop</b> finché la sequenza è in corso: lo stop sospenderebbe l'USB e la fotocamera
   sparirebbe a metà pila. Lo schermo può spegnersi lo stesso. Attenzione: chiudendo il coperchio di un portatile
   senza monitor esterno il Mac va comunque in stop.</li>
@@ -475,7 +479,7 @@ del colore, con <i>fs-rawstat</i>, un piccolo programma incluso nell'app e basat
 riconoscono canale per canale. Con il simulatore i livelli sono solo una stima.</p>
 <h3>Esposizione dei light</h3>
 {fig("calibrazione-esposizione", [
-    "<b>Misura su</b>: <i>Luci</i> (il 99,5° percentile, cioè le parti più chiare) oppure <i>Media</i>.",
+    "<b>Misura su</b>: <i>Luci</i> (il 99,5° percentile, cioè le parti più chiare), <i>Luci forti</i> (99,9°), <i>Punti più chiari</i> (99,99°) oppure <i>Media</i>. Più alto è il percentile, più si proteggono riflessi e punti chiari, ma il soggetto viene più scuro.",
     "<b>Livello obiettivo</b> in % della saturazione del sensore, per esempio 85% sulle luci.",
     "<b>Calcola e imposta il tempo</b>: l'app fa qualche foto di prova, misura i RAW e imposta il tempo di posa, preferendo i tempi senza pixel bruciati. ISO e diaframma restano quelli impostati.",
     "<b>Risultato</b>: tempo scelto, livello misurato e pixel bruciati.",
@@ -483,6 +487,14 @@ riconoscono canale per canale. Con il simulatore i livelli sono solo una stima.<
 <p>Porta il focheggiatore a metà della pila e accendi l'illuminazione come per la sequenza. L'esposizione si
 calcola <b>una volta, prima della pila</b>: cambiarla fra un piano e l'altro renderebbe diversa la luminosità dei
 fotogrammi.</p>
+<p><b>Verifica in altri punti.</b> Un riflesso sfocato a metà pila è più debole di quando va a fuoco. Dopo il calcolo porta
+il focheggiatore dove il riflesso o il punto più chiaro è a fuoco e premi <span class="ui">Verifica in questo punto</span>:
+se lì le luci superano l'obiettivo il tempo si accorcia, altrimenti resta quello. Si può ripetere in più punti; vale il più
+chiaro.</p>
+<p><b>Pixel saturi.</b> Dopo ogni misura la scheda mostra, per ogni canale, quanti pixel sono già saturi nel RAW e quanto è
+chiaro il pixel più chiaro. Pochi pixel isolati possono essere pixel difettosi del sensore; se sono di più, scegli una
+misura più severa o un livello più basso. Il risultato va anche nel <i>sequence.json</i> delle pile scattate con la stessa
+fotocamera, ISO, diaframma e tempo.</p>
 <h3>Frame di calibrazione</h3>
 {fig("calibrazione-frame", [
     "<b>Tipo</b>: <i>Dark</i> (tappo sull'obiettivo, stessi ISO e tempo dei light: rumore termico e pixel caldi), <i>Flat</i> (campo illuminato in modo uniforme, stessa ottica e diaframma: vignettatura e polvere) o <i>Dark dei flat</i> (tappo, stessi ISO e tempo dei flat).",
@@ -1077,8 +1089,9 @@ add(table(["Problema", "Che cosa fare"], [
     ["Foto mosse o doppie", "Aumenta l'attesa dopo il movimento e il ritardo specchio; usa la posa B o lo scatto silenzioso se la fotocamera lo permette."],
     ["“Focus Stack è chiuso” nella pagina", "L'app è stata chiusa: riaprila e la pagina si ricarica da sola."],
     ["La pila è tutta sullo stesso piano: la slitta non avanza", "Le bobine del motore sono spente e il carico riporta indietro la slitta a ogni fermata (capitolo 12): lascia attiva <i>Alimentale comunque durante la sequenza</i>. Prova con un movimento piccolo guardando il live view."],
-    ["La sequenza è andata in pausa da sola", "Lo scatto non è riuscito nemmeno dopo aver ricollegato la fotocamera. Leggi il messaggio, controlla batteria, cavo e scheda, poi premi <i>Riprendi</i>: lo scatto si ripete dalla stessa posizione."],
+    ["La sequenza è andata in pausa da sola", "Lo scatto non è riuscito nemmeno dopo aver ricollegato la fotocamera. Leggi il messaggio, controlla batteria, cavo e scheda, poi premi <i>Riprendi</i>: lo scatto si ripete dalla stessa posizione. Se il messaggio dice che la fotocamera o il focheggiatore sono scollegati, basta che tornino sull'USB: la sequenza riprende da sola."],
     ["La fotocamera sparisce a metà pila", "Di solito il Mac è andato in stop e ha sospeso l'USB. Durante la sequenza l'app lo impedisce, ma non se chiudi il coperchio di un portatile senza monitor esterno. Controlla anche la batteria della fotocamera."],
+    ["Focheggiatore o fotocamera si scollegano spesso", "Controlla i cavi e collegali direttamente al Mac o a un hub USB con il suo alimentatore: un hub senza alimentatore può non reggere entrambi. Se la fotocamera si alimenta o si ricarica dall'USB, disattiva l'opzione nel suo menu."],
     ["Lo smartphone non apre la pagina dell'avanzamento", "Il telefono deve essere sulla stessa rete Wi-Fi del Mac; al primo avvio macOS chiede di consentire le connessioni in entrata (rispondi Consenti). Dopo <i>Nuovo link</i> il codice vecchio non vale più."],
 ]))
 

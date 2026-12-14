@@ -296,7 +296,9 @@ format is described in [docs/sequence-json.md](docs/sequence-json.md). Next to i
 human-readable summary (in the app language) of the sequence, the shooting settings and the optics.
 At the end of the sequence **Open in Finder** opens the stack folder.
 
-Pause, resume and abort are always available; **STOP** also halts the motor at once.
+Pause, resume and abort are always available; **STOP** also halts the motor at once. If the focuser or the camera
+disappears from USB (cable, battery, power dip) the sequence pauses, the app reconnects it as soon as it is back and the
+stack resumes from the same shot.
 Sequences can be saved as **presets**, for example one per objective.
 
 ## Optics: microscope or photographic macro
@@ -334,7 +336,10 @@ The **Calibration** tab has four parts:
 
 - **Light exposure**: with the focuser in the middle of the stack, it takes a few test shots, measures the
   RAW data and sets the shutter speed so that the brightest channel reaches a target level (default: 99.5th
-  percentile at 85 % of saturation; or the mean). Exposure is computed once, before the stack, never per frame.
+  percentile at 85 % of saturation; or the 99.9th, the 99.99th or the mean). Exposure is computed once, before the stack,
+  never per frame. **Check at this point** repeats the measurement where a reflection comes into focus: the
+  shutter speed can only get shorter. The card shows the pixels already saturated in the RAW, channel by channel, and the
+  result goes into `sequence.json` (`"exposure_check"`).
 - **Calibration frames**: darks (lens cap, same ISO and shutter speed as the lights), flats (evenly lit field,
   shutter speed found automatically for a target mean level, default 50 %) and flat darks (lens cap, the
   flats' ISO and shutter speed). The app asks to fit the cap before darks.

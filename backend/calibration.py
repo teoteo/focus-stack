@@ -12,7 +12,10 @@ della sequenza in base a fotocamera, ISO, tempo di posa e profilo ottico.
 I bias non servono: i dark alla stessa esposizione dei light li comprendono già (Focus Fusion non li usa).
 
 Esposizione automatica: scatti di prova, misura con fs-rawstat (valori lineari dei RAW), nuovo tempo = tempo ×
-obiettivo / misura, scelto fra quelli che la fotocamera offre; al massimo MAX_ITER tentativi.
+obiettivo / misura, scelto fra quelli che la fotocamera offre; al massimo MAX_ITER tentativi. Dopo il calcolo
+«Verifica in questo punto» rifà la misura in un'altra posizione del focheggiatore (dove un riflesso va a fuoco) e
+può solo accorciare il tempo: vale il punto più chiaro fra quelli provati. L'ultimo risultato, con i pixel saturi
+al tempo scelto, va nel sequence.json delle pile scattate con le stesse impostazioni ("exposure_check").
 """
 from __future__ import annotations
 
@@ -113,6 +116,7 @@ class CalibrationRunner:
         self.status = CalibStatus()
         self._task: asyncio.Task | None = None
         self._stop = False
+        self.last_exposure: dict | None = None   # ultimo calcolo dell'esposizione dei light, con le verifiche
 
     @property
     def busy(self) -> bool:
@@ -185,9 +189,13 @@ class CalibrationRunner:
         self._on_shot(files, "exposure")
         return await rawstat.measure(f)
 
-    async def auto_expose(self, cam, target_pct: float, stat: str, mirror_s: float = 0) -> dict:
-        """Porta il livello misurato (stat: "mean" o "highlights") vicino a target_pct cambiando solo il tempo."""
+    async def auto_expose(self, cam, target_pct: float, stat: str, mirror_s: float = 0,
+                          limit_s: float | None = None) -> dict:
+        """Porta il livello misurato (stat: vedi rawstat.STATS) vicino a target_pct cambiando solo il tempo.
+        limit_s: tempo massimo (verifica in un altro punto: il tempo può solo accorciarsi)."""
         choices = shutter_choices(cam)
+        if limit_s:
+            choices = [c for c in choices if c[0] <= limit_s * 1.02]
         if not choices:
             raise RuntimeError(tr("La fotocamera non permette di scegliere il tempo di posa da qui"))
         cur: str = str(((cam.settings or {}).get("shutterspeed") or {}).get("current") or "")
@@ -245,26 +253,68 @@ class CalibrationRunner:
         if cur_best != ((cam.settings or {}).get("shutterspeed") or {}).get("current"):
             await self._set_shutter(cam, cur_best)
         result = {"shutter": cur_best, "level_pct": round(lv, 2), "target_pct": target_pct, "stat": stat,
-                  "within_tolerance": err <= TOLERANCE, "linear": stats.get("linear"), "attempts": len(self.status.history)}
+                  "within_tolerance": err <= TOLERANCE, "linear": stats.get("linear"), "attempts": len(self.status.history),
+                  "saturation": rawstat.saturation(stats)}
         self.status.exposure = result
         self.status.shutter = cur_best
         return result
 
-    def start_exposure(self, target_pct: float, stat: str, mirror_s: float) -> None:
-        """Esposizione automatica dei light (nessun fotogramma salvato nella libreria)."""
+    def start_exposure(self, target_pct: float, stat: str, mirror_s: float, verify: bool = False) -> None:
+        """Esposizione automatica dei light (nessun fotogramma salvato nella libreria). verify: rifà la misura nella
+        posizione attuale partendo dal tempo già scelto, che può solo accorciarsi."""
+        if verify and not self.last_exposure:
+            raise ValueError(tr("Prima calcola il tempo, poi verificalo in altri punti della pila"))
         cam = self._ready()
-        self.status = CalibStatus(state="exposing", target_pct=target_pct, message=tr("Esposizione automatica…"))
-        self._task = asyncio.create_task(self._run_exposure(cam, target_pct, stat, mirror_s))
+        self.status = CalibStatus(state="exposing", target_pct=target_pct,
+                                  message=tr("Verifica in questo punto…") if verify else tr("Esposizione automatica…"))
+        self._task = asyncio.create_task(self._run_exposure(cam, target_pct, stat, mirror_s, verify))
 
-    async def _run_exposure(self, cam, target_pct: float, stat: str, mirror_s: float) -> None:
+    def _position(self):
+        f = self._focuser()
+        return getattr(f, "position", None) if f else None
+
+    async def _run_exposure(self, cam, target_pct: float, stat: str, mirror_s: float, verify: bool = False) -> None:
         try:
-            r = await self.auto_expose(cam, target_pct, stat, mirror_s)
+            before = str(((cam.settings or {}).get("shutterspeed") or {}).get("current") or "")
+            limit = shutter_seconds(before) if verify and before else None
+            if verify and not limit:
+                raise RuntimeError(tr("Tempo di posa attuale sconosciuto: ricalcola il tempo"))
+            r = await self.auto_expose(cam, target_pct, stat, mirror_s, limit_s=limit)
+            pos = self._position()
+            info = camera_info(cam)
+            r.update(camera={k: info.get(k) for k in ("model", "iso", "aperture") if info.get(k)},
+                     measured=now_iso(), verify=verify)
+            check = {"kind": "verify" if verify else "calc", "position_steps": pos, "shutter": r["shutter"],
+                     "stat": stat, "level_pct": r["level_pct"], **r["saturation"]}
+            prev = (self.last_exposure or {}).get("checks", []) if verify else []
+            r["checks"] = [*prev, check][-12:]
+            # pixel saturi al tempo scelto: il punto peggiore fra quelli misurati con questo tempo
+            same = [c for c in r["checks"] if c["shutter"] == r["shutter"]]
+            worst = max(same, key=lambda c: c.get("saturated_pixels") or 0)
+            r["saturation"] = {k: worst.get(k) for k in ("channels", "saturated_pixels", "saturated_pct")}
+            r["saturation"]["position_steps"] = worst.get("position_steps")
+            if verify and r["shutter"] != before:
+                r["shortened_from"] = before
+            self.last_exposure = r
+            self.status.exposure = r
             self.status.state = "done"
-            self.status.message = (tr("Tempo impostato: {s} (livello {v} %)", s=r["shutter"], v=pct(r["level_pct"]))
-                                   if r["within_tolerance"] else
-                                   tr("Tempo più vicino: {s} (livello {v} %, obiettivo {t} %)", s=r["shutter"],
-                                      v=pct(r["level_pct"]), t=num(target_pct)))
+            where = tr("posizione {p}", p=pos) if pos is not None else tr("qui")
+            if not verify:
+                self.status.message = (tr("Tempo impostato: {s} (livello {v} %)", s=r["shutter"], v=pct(r["level_pct"]))
+                                       if r["within_tolerance"] else
+                                       tr("Tempo più vicino: {s} (livello {v} %, obiettivo {t} %)", s=r["shutter"],
+                                          v=pct(r["level_pct"]), t=num(target_pct)))
+            elif r.get("shortened_from"):
+                self.status.message = tr("Verifica a {where}: luci più forti, tempo accorciato da {old} a {s} (livello {v} %)",
+                                         where=where, old=before, s=r["shutter"], v=pct(r["level_pct"]))
+            else:
+                self.status.message = tr("Verifica a {where}: il tempo resta {s} (livello {v} %)",
+                                         where=where, s=r["shutter"], v=pct(r["level_pct"]))
             self._log(self.status.message)
+            sat = r["saturation"]
+            if sat["saturated_pixels"]:
+                self._log(tr("A {s}: {n} pixel saturi ({p} %): un riflesso o un punto molto chiaro brucia",
+                             s=r["shutter"], n=sat["saturated_pixels"], p=num(sat["saturated_pct"], 4)), "warn")
         except asyncio.CancelledError:
             self.status.state = "idle"
             self.status.message = tr("Esposizione automatica interrotta")
@@ -274,6 +324,27 @@ class CalibrationRunner:
             self._log(tr("ERRORE esposizione automatica: {exc}", exc=exc))
         finally:
             self._scene(cam, None)
+
+    def exposure_check(self, cam_info: dict | None) -> dict | None:
+        """Per il sequence.json: l'ultimo calcolo dell'esposizione, se la pila usa la stessa fotocamera, lo stesso
+        ISO, diaframma e tempo. I livelli sono in % fra nero e saturazione del sensore, misurati sullo scatto di
+        prova al tempo scelto, prima della pila (la saturazione dei RAW, non quella creata dalla fusione)."""
+        e = self.last_exposure
+        if not e or not cam_info or e.get("shutter") != cam_info.get("shutterspeed"):
+            return None
+        for key in ("model", "iso", "aperture"):
+            a, b = (e.get("camera") or {}).get(key), cam_info.get(key)
+            if a and b and a != b:
+                return None
+        sat = e.get("saturation") or {}
+        return {"measured": e.get("measured"), "shutterspeed": e["shutter"], "iso": (e.get("camera") or {}).get("iso"),
+                "stat": e.get("stat"), "percentile": rawstat.STAT_PERCENTILE.get(e.get("stat")),
+                "target_pct": e.get("target_pct"), "level_pct": e.get("level_pct"), "linear": e.get("linear"),
+                "saturated_pixels": sat.get("saturated_pixels"), "saturated_pct": sat.get("saturated_pct"),
+                "channels": sat.get("channels"),
+                "checks": [{k: v for k, v in c.items() if v is not None and k != "channels"} for c in e.get("checks") or []],
+                "note": "levels in % between black level and sensor saturation, measured on test shots before the "
+                        "stack; saturated_* = worst checked focuser position at this shutter speed"}
 
     # ---------------- acquisizione dei set ----------------
     def _ready(self):

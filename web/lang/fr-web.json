@@ -1097,5 +1097,19 @@
  "RGB": "RVB",
  "Rosso, verde e blu uno accanto all'altro (parade)": "Rouge, vert et bleu côte à côte (parade)",
  "RGB affiancati": "RVB côte à côte",
- "In orizzontale la posizione nell'immagine, come si vede; in verticale il livello (0–100 %). Una luce non uniforme fa una cresta inclinata o curva.": "Horizontalement la position dans l'image, telle qu'affichée ; verticalement le niveau (0–100 %). Un éclairage non uniforme donne une crête inclinée ou courbe."
+ "In orizzontale la posizione nell'immagine, come si vede; in verticale il livello (0–100 %). Una luce non uniforme fa una cresta inclinata o curva.": "Horizontalement la position dans l'image, telle qu'affichée ; verticalement le niveau (0–100 %). Un éclairage non uniforme donne une crête inclinée ou courbe.",
+ "(a posizione {p})": "(à la position {p})",
+ "A {s}: pixel saturi {list} · pixel più chiaro {max}": "À {s} : pixels saturés {list} · pixel le plus clair {max}",
+ "Dopo ogni misura compaiono i pixel già saturi nel RAW al tempo scelto, per canale, e il pixel più chiaro. Pochi pixel isolati possono essere pixel difettosi del sensore. Il risultato va nel sequence.json delle pile scattate con la stessa fotocamera, ISO, diaframma e tempo.": "Après chaque mesure s'affichent les pixels déjà saturés dans le RAW à la vitesse choisie, par canal, et le pixel le plus clair. Quelques pixels isolés peuvent être des pixels défectueux du capteur. Le résultat va dans le sequence.json des piles prises avec le même appareil, ISO, diaphragme et vitesse.",
+ "Luci forti (99,9° percentile)": "Hautes lumières fortes (99,9e centile)",
+ "Pixel saturi": "Pixels saturés",
+ "Punti misurati: {list}": "Points mesurés : {list}",
+ "Punti più chiari (99,99° percentile)": "Points les plus clairs (99,99e centile)",
+ "Rifà la misura nella posizione attuale del focheggiatore, partendo dal tempo calcolato: il tempo può solo accorciarsi": "Refait la mesure à la position actuelle du focuser, en partant de la vitesse calculée : elle ne peut que raccourcir",
+ "Un riflesso sfocato a metà pila è più debole di quando va a fuoco. Dopo il calcolo porta il focheggiatore dove il riflesso o il punto più chiaro è a fuoco e premi «Verifica in questo punto»: se lì le luci superano l'obiettivo il tempo si accorcia, altrimenti resta quello. Si può ripetere in più punti; vale il più chiaro.": "Un reflet flou au milieu de la pile est plus faible que lorsqu'il est net. Après le calcul, amenez le focuser là où le reflet ou le point le plus clair est net et appuyez sur « Vérifier à ce point » : si les hautes lumières y dépassent l'objectif, la vitesse raccourcit, sinon elle reste. On peut répéter à plusieurs points ; le plus clair l'emporte.",
+ "Verifica in questo punto": "Vérifier à ce point",
+ "Verificato": "Vérifié",
+ "più alto il percentile, più protegge riflessi e punti chiari, ma il soggetto viene più scuro": "plus le centile est élevé, plus il protège reflets et points clairs, mais le sujet devient plus sombre",
+ "{n} pixel già saturi nel RAW{at}: un riflesso o un punto molto chiaro brucia. Prova una misura più severa o un livello più basso; pochi pixel isolati possono essere pixel difettosi.": "{n} pixels déjà saturés dans le RAW{at} : un reflet ou un point très clair est brûlé. Essayez une mesure plus sévère ou un niveau plus bas ; quelques pixels isolés peuvent être des pixels défectueux.",
+ "«Luci» ignora lo 0,5 % più chiaro dei pixel: un riflesso o un pelo lucido può bruciare senza che la misura lo veda. Con «Luci forti» e «Punti più chiari» conta lo 0,1 % e lo 0,01 %: protegge di più, ma un solo riflesso può far scurire tutto il soggetto, con più rumore.": "« Hautes lumières » ignore les 0,5 % de pixels les plus clairs : un reflet ou un poil brillant peut brûler sans que la mesure le voie. « Hautes lumières fortes » et « Points les plus clairs » n'ignorent que 0,1 % et 0,01 % : ils protègent davantage, mais un seul reflet peut assombrir tout le sujet, avec plus de bruit."
 }

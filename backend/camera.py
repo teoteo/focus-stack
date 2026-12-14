@@ -72,6 +72,9 @@ class GPhotoCamera:
         self._mirror_warned = False
         self.live = False   # live view attivo (fotogrammi letti con capture_preview)
         self.log = lambda _msg: None
+        # sparita dall'USB e non ricollegata (batteria, cavo, calo di alimentazione): il server ritenta da solo
+        # appena la rivede (main.camera_watch)
+        self.gone = False
 
     @property
     def connected(self) -> bool:
@@ -274,12 +277,17 @@ class GPhotoCamera:
         self._cam = None
         self.live = False
         try:
-            await self.connect()
-        except CameraError:
-            if not self.port:
-                raise
-            self.port = ""
-            await self.connect()
+            try:
+                await self.connect()
+            except CameraError:
+                if not self.port:
+                    raise
+                self.port = ""
+                await self.connect()
+        except Exception:
+            self.gone = True
+            raise
+        self.gone = False
 
     async def read_settings(self) -> dict:
         self._require()
@@ -515,7 +523,8 @@ class GPhotoCamera:
     def describe(self) -> dict:
         return {"connected": self.connected, "simulated": self.simulated, "model": self.model,
                 "port": self.port, "busy": self.busy, "settings": self.settings,
-                "last_file": self.last_file, "mirror_method": self.mirror_method, "live": self.live}
+                "last_file": self.last_file, "mirror_method": self.mirror_method, "live": self.live,
+                "gone": self.gone}
 
 
 def _gain_lut(gain: float) -> bytes:

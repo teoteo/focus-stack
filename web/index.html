@@ -626,8 +626,10 @@
               <span class="set-lbl">Misura su</span>
               <span class="set-ctl"><select id="x-stat" aria-label="Misura su">
                 <option value="highlights">Luci (99,5° percentile)</option>
+                <option value="p99_9">Luci forti (99,9° percentile)</option>
+                <option value="p99_99">Punti più chiari (99,99° percentile)</option>
                 <option value="mean">Media (livello medio)</option>
-              </select></span>
+              </select><span class="set-help">più alto il percentile, più protegge riflessi e punti chiari, ma il soggetto viene più scuro</span></span>
             </div>
             <div class="set-row">
               <span class="set-lbl">Livello obiettivo</span>
@@ -636,12 +638,16 @@
           </div>
           <div class="set-actions">
             <button class="btn primary small" id="x-start">Calcola e imposta il tempo</button>
+            <button class="btn small" id="x-verify" title="Rifà la misura nella posizione attuale del focheggiatore, partendo dal tempo calcolato: il tempo può solo accorciarsi">Verifica in questo punto</button>
             <button class="btn danger small hidden" id="x-stop">Interrompi</button>
           </div>
           <p class="result" id="x-result">Scatta qualche foto di prova, misura i RAW e sceglie il tempo di posa. ISO e diaframma restano quelli impostati.</p>
           <details class="set-details">
             <summary>Dettagli</summary>
             <p>Porta il focheggiatore a metà della pila e accendi l'illuminazione come per la sequenza. L'esposizione si calcola una volta, prima della pila: cambiarla fra un piano e l'altro renderebbe diversa la luminosità dei fotogrammi.</p>
+            <p>«Luci» ignora lo 0,5 % più chiaro dei pixel: un riflesso o un pelo lucido può bruciare senza che la misura lo veda. Con «Luci forti» e «Punti più chiari» conta lo 0,1 % e lo 0,01 %: protegge di più, ma un solo riflesso può far scurire tutto il soggetto, con più rumore.</p>
+            <p>Un riflesso sfocato a metà pila è più debole di quando va a fuoco. Dopo il calcolo porta il focheggiatore dove il riflesso o il punto più chiaro è a fuoco e premi «Verifica in questo punto»: se lì le luci superano l'obiettivo il tempo si accorcia, altrimenti resta quello. Si può ripetere in più punti; vale il più chiaro.</p>
+            <p>Dopo ogni misura compaiono i pixel già saturi nel RAW al tempo scelto, per canale, e il pixel più chiaro. Pochi pixel isolati possono essere pixel difettosi del sensore. Il risultato va nel sequence.json delle pile scattate con la stessa fotocamera, ISO, diaframma e tempo.</p>
           </details>
         </div>
       </section>
@@ -1276,6 +1282,7 @@
 <script src="/lang.js"></script>
 <script src="/i18n.js"></script>
 <script src="/native.js"></script>
+<script src="/held.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

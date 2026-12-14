@@ -303,7 +303,9 @@ mai modificate. Il formato è descritto (in inglese) in [docs/sequence-json.md](
 dell'ottica.
 A fine sequenza **Apri nel Finder** apre la cartella della pila.
 
-Pausa, ripresa e interruzione sono sempre disponibili; **STOP** ferma subito anche il motore.
+Pausa, ripresa e interruzione sono sempre disponibili; **STOP** ferma subito anche il motore. Se il focheggiatore o la
+fotocamera spariscono dall'USB (cavo, batteria, calo di alimentazione) la sequenza va in pausa, l'app li ricollega appena
+tornano e la pila riprende dallo stesso scatto.
 Le sequenze si possono salvare come **preset**, ad esempio uno per obiettivo.
 
 ## Ottica: microscopio o macro fotografica
@@ -343,7 +345,10 @@ Il tab **Calibrazione** ha quattro parti:
 
 - **Esposizione dei light**: con il focheggiatore a metà della pila, scatta qualche foto di prova, misura i RAW
   e imposta il tempo di posa perché il canale più chiaro arrivi al livello obiettivo (predefinito: 99,5° percentile
-  all'85 % della saturazione; oppure la media). L'esposizione si calcola una volta, prima della pila, mai per fotogramma.
+  all'85 % della saturazione; oppure 99,9°, 99,99° o la media). L'esposizione si calcola una volta, prima della pila, mai
+  per fotogramma. Con **Verifica in questo punto** si ripete la misura dove un riflesso va a fuoco: il tempo può solo
+  accorciarsi. La scheda mostra i pixel già saturi nel RAW, canale per canale, e il risultato va nel `sequence.json`
+  (`"exposure_check"`).
 - **Frame di calibrazione**: dark (tappo, stessi ISO e tempo dei light), flat (campo illuminato in modo uniforme,
   tempo trovato da solo per un livello medio obiettivo, predefinito 50 %) e dark dei flat (tappo, ISO e tempo dei
   flat). Prima dei dark l'app chiede di mettere il tappo.

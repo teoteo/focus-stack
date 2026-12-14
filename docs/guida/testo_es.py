@@ -381,6 +381,10 @@ apagadas y la app no las alimenta durante la secuencia, debajo aparece un aviso 
   sola y lo intenta de nuevo. Si no basta, la secuencia <b>se pone en pausa</b> (no se detiene) y el mensaje dice qué
   comprobar: arregla la cámara (batería, cable, tarjeta) y pulsa <span class="ui">{ui('Riprendi')}</span>. La app vuelve a
   conectar la cámara, regresa a la misma posición y repite la foto; las fotos siguen en la misma carpeta.</li>
+<li><b>Si la cámara o el enfocador desaparece del USB</b> (cable movido, batería, bajada de tensión), la secuencia se pone en
+  pausa, un aviso arriba lo indica y la app lo vuelve a conectar sola en cuanto regresa: la pila continúa desde la misma
+  foto. Solo te espera si el enfocador se desconectó durante un movimiento y la posición no coincide: revisa el carro y
+  pulsa <span class="ui">{ui('Riprendi')}</span>.</li>
 <li><b>El Mac no entra en reposo</b> mientras la secuencia está en curso: el reposo suspendería el USB y la cámara
   desaparecería a mitad de la pila. La pantalla sí puede apagarse. Atención: si cierras la tapa de un portátil sin
   monitor externo, el Mac entra en reposo de todos modos.</li>
@@ -482,7 +486,7 @@ reales</b>, sin conversión de color, con <i>fs-rawstat</i>, un pequeño program
 los píxeles quemados se detectan canal por canal. Con el simulador los niveles son solo una estimación.</p>
 <h3>{ui('Esposizione dei light')}</h3>
 {fig("calibrazione-esposizione", [
-    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci')}</i> (el percentil 99,5, es decir, las partes más claras) o <i>{ui('Media (livello medio)')}</i>.",
+    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci')}</i> (el percentil 99,5, es decir, las partes más claras), <i>{ui('Luci forti (99,9° percentile)')}</i>, <i>{ui('Punti più chiari (99,99° percentile)')}</i> o <i>{ui('Media (livello medio)')}</i>. Cuanto más alto es el percentil, más se protegen los reflejos y los puntos claros, pero el sujeto sale más oscuro.",
     "<b>Nivel objetivo</b> en % de la saturación del sensor, por ejemplo 85% sobre las luces.",
     f"<b>{ui('Calcola e imposta il tempo')}</b>: la app hace unas fotos de prueba, mide los RAW y ajusta el tiempo de exposición, prefiriendo los tiempos sin píxeles quemados. El ISO y el diafragma se mantienen.",
     "<b>Resultado</b>: tiempo elegido, nivel medido y píxeles quemados.",
@@ -490,6 +494,14 @@ los píxeles quemados se detectan canal por canal. Con el simulador los niveles 
 <p>Lleva el enfocador a la mitad de la pila y enciende la iluminación como para la secuencia. La exposición se
 calcula <b>una vez, antes de la pila</b>: cambiarla entre un plano y otro haría distinta la luminosidad de los
 fotogramas.</p>
+<p><b>Comprobar en otros puntos.</b> Un reflejo desenfocado a mitad de la pila es más débil que cuando está enfocado. Después
+del cálculo, lleva el enfocador a donde el reflejo o el punto más claro está enfocado y pulsa
+<span class="ui">{ui('Verifica in questo punto')}</span>: si allí las luces superan el objetivo, el tiempo se acorta; si no, se queda igual. Se puede
+repetir en varios puntos; cuenta el más claro.</p>
+<p><b>Píxeles saturados.</b> Después de cada medición la ficha muestra, para cada canal, cuántos píxeles ya están saturados en
+el RAW y lo claro que es el píxel más claro. Unos pocos píxeles aislados pueden ser píxeles defectuosos del sensor; si hay
+más, elige una medida más estricta o un nivel más bajo. El resultado se guarda también en el <i>sequence.json</i> de las
+pilas hechas con la misma cámara, ISO, diafragma y tiempo.</p>
 <h3>{ui('Frame di calibrazione')}</h3>
 {fig("calibrazione-frame", [
     f"<b>{ui('Tipo')}</b>: <i>{ui('Dark')}</i> (tapa en el objetivo, mismos ISO y tiempo que los lights: ruido térmico y píxeles calientes), <i>{ui('Flat')}</i> (campo iluminado de forma uniforme, misma óptica y diafragma: viñeteo y polvo) o <i>{ui('Dark dei flat')}</i> (tapa, mismos ISO y tiempo que los flats).",
@@ -1092,8 +1104,9 @@ add(table(["Problema", "Qué hacer"], [
     ["Fotos movidas o dobles", "Aumenta la espera tras el movimiento y el retardo del espejo; usa la exposición Bulb o el obturador silencioso si la cámara lo permite."],
     [f"“{ui('Focus Stack è chiuso')}” en la página", "La app se ha cerrado: vuelve a abrirla y la página se recarga sola."],
     ["Toda la pila sale en el mismo plano: el carro no avanza", f"Las bobinas del motor están apagadas y la carga hace retroceder el carro en cada parada (capítulo 12): deja activada <i>{ui('Alimentale comunque durante la sequenza')}</i>. Prueba con un movimiento pequeño mirando la vista en vivo."],
-    ["La secuencia se ha puesto en pausa sola", f"La foto ha fallado incluso después de volver a conectar la cámara. Lee el mensaje, comprueba la batería, el cable y la tarjeta y pulsa <i>{ui('Riprendi')}</i>: la foto se repite desde la misma posición."],
+    ["La secuencia se ha puesto en pausa sola", f"La foto ha fallado incluso después de volver a conectar la cámara. Lee el mensaje, comprueba la batería, el cable y la tarjeta y pulsa <i>{ui('Riprendi')}</i>: la foto se repite desde la misma posición. Si el mensaje dice que la cámara o el enfocador está desconectado, basta con que vuelva al USB: la secuencia se reanuda sola."],
     ["La cámara desaparece a mitad de la pila", "Normalmente el Mac ha entrado en reposo y ha suspendido el USB. Durante la secuencia la app lo impide, pero no si cierras la tapa de un portátil sin monitor externo. Comprueba también la batería de la cámara."],
+    ["El enfocador o la cámara se desconecta a menudo", "Revisa los cables y conéctalos directamente al Mac o a un hub USB con su propio alimentador: un hub sin alimentador puede no bastar para los dos. Si la cámara se alimenta o se carga por USB, desactiva esa opción en su menú."],
     ["El smartphone no abre la página del progreso", f"El teléfono debe estar en la misma red Wi-Fi que el Mac; la primera vez macOS pide permitir las conexiones entrantes (responde Permitir). Después de <i>{ui('Nuovo link')}</i> el código anterior deja de valer."],
 ]))
 

@@ -11,9 +11,9 @@
 // JPEG, PNG, TIFF a 8/16 bit: ImageIO di macOS; i valori sRGB vengono linearizzati con la curva sRGB, quindi la
 // percentuale è una stima ("linear": false nel JSON): la fotocamera applica le sue curve e il suo bilanciamento.
 //
-// Statistiche per canale R, G, B e su tutti i pixel ("all"): media, mediana, percentili 0,5 e 99,5, minimo,
-// massimo (in %), quota di pixel bruciati (≥ bianco) e neri (≤ nero), più la media del riquadro centrale (metà
-// larghezza × metà altezza), utile per i flat.
+// Statistiche per canale R, G, B e su tutti i pixel ("all"): media, mediana, percentili 0,5, 99,5, 99,9 e 99,99,
+// minimo, massimo (in %), pixel bruciati (≥ saturazione: numero e quota) e neri (≤ nero), più la media del riquadro
+// centrale (metà larghezza × metà altezza), utile per i flat.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -85,8 +85,9 @@ std::string acc_json(const Acc &a) {
   if (!a.n) return "null";
   std::string o = "{";
   o += "\"mean\":" + num(a.sum / a.n) + ",\"median\":" + num(a.pctile(0.5)) + ",\"p0_5\":" + num(a.pctile(0.005)) +
-       ",\"p99_5\":" + num(a.pctile(0.995)) + ",\"min\":" + num(a.mn) + ",\"max\":" + num(a.mx) +
-       ",\"burnt_pct\":" + num(100.0 * a.burnt / a.n, 4) + ",\"black_pct\":" + num(100.0 * a.black / a.n, 4) +
+       ",\"p99_5\":" + num(a.pctile(0.995)) + ",\"p99_9\":" + num(a.pctile(0.999)) +
+       ",\"p99_99\":" + num(a.pctile(0.9999)) + ",\"min\":" + num(a.mn) + ",\"max\":" + num(a.mx) +
+       ",\"burnt\":" + std::to_string(a.burnt) + ",\"burnt_pct\":" + num(100.0 * a.burnt / a.n, 4) + ",\"black_pct\":" + num(100.0 * a.black / a.n, 4) +
        ",\"pixels\":" + std::to_string(a.n) + "}";
   return o;
 }
@@ -176,7 +177,13 @@ int stat_raw(const char *path) {
     while (top > 0 && !rawh[k][top]) top--;
     unsigned long long nk = ch[k].n;
     double sat = white;
-    if (nk && top >= 0.85 * white && rawh[k][top] >= 0.0005 * nk && rawh[k][top] > 3ULL * (top > 0 ? rawh[k][top - 1] : 0))
+    // anche un picco piccolo (un riflesso di poche centinaia di pixel) se svetta sul valore occupato appena sotto:
+    // nelle code naturali i conteggi calano verso l'alto; con la compressione Sony fra due valori occupati c'è un vuoto
+    int below = top - 1;
+    while (below > 0 && !rawh[k][below]) below--;
+    bool big = rawh[k][top] >= 0.0005 * nk && rawh[k][top] > 3ULL * (top > 0 ? rawh[k][top - 1] : 0);
+    bool spike = rawh[k][top] >= 8 && rawh[k][top] > 3ULL * (below >= 0 ? rawh[k][below] : 0);
+    if (nk && top >= 0.85 * white && (big || spike))
       sat = top < white ? top : white;
     unsigned long long b = 0;
     for (int v = (int)std::ceil(sat); v <= 65535; v++) b += rawh[k][v];

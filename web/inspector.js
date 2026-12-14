@@ -59,6 +59,8 @@ const Inspector = (() => {
   const saveUi = () => { try { localStorage.setItem("fs-inspector", JSON.stringify(ui)); } catch { /* opzionale */ } };
 
   let el = {}, stats = null, classes = null, maskW = 0, maskH = 0, token = 0, source = null, hoverLevel = null;
+  let doneFor = null;         // immagine a cui si riferiscono numeri e segni (calcolo finito)
+  let isLive = false;         // l'immagine in esame è un fotogramma del live view
   let work = null;            // copia ridotta: {w, h, luma, r, g, b, maxc, g2 (gradiente²), gchan, mean, srcW}
   let area = null;            // area dell'autofocus [x0, y0, x1, y1] in frazioni (dal visualizzatore), o null
   let sharp = null;           // {v, where} nitidezza dell'ultima immagine
@@ -96,12 +98,28 @@ const Inspector = (() => {
   // source: <img> o Image caricata (stessa origine); info.basis = testo su cosa si misura
   async function analyze(img, info = {}) {
     const my = ++token;
-    source = img;
+    source = img; isLive = !!info.live;
+    // Segni, zebra e zone a fuoco dell'immagine di prima non valgono più: si buttano, così un clic durante il calcolo
+    // non li mostra sopra l'immagine nuova
+    if (!info.live || !ui.open) {
+      classes = null; work = null; doneFor = null;
+      if (el.mask) { el.mask.classList.add("hidden"); el.view.classList.add("hidden"); }
+    }
     if (!ui.open) { stats = null; return; }
-    // fino al nuovo calcolo i segni vecchi non corrispondono più all'immagine (altre dimensioni)
-    if (!info.live && el.mask) { el.mask.classList.add("hidden"); if (el.view) el.view.classList.add("hidden"); }
     const w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) return;
+    if (!info.live) {
+      setBusy(true);
+      await new Promise((r) => setTimeout(r, 0));   // prima si vede l'immagine nuova
+      if (my !== token) return;
+      // zebra, falsi colori e zone a fuoco usano la copia ridotta: si disegnano subito, senza aspettare i numeri
+      // di tutti i pixel
+      work = computeWork(img);
+      measureSharp(!!info.prelim);
+      drawView();
+      await new Promise((r) => setTimeout(r, 0));
+      if (my !== token) return;
+    }
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
     const ctx = c.getContext("2d", { willReadFrequently: true });
@@ -110,7 +128,6 @@ const Inspector = (() => {
     const lo = new Float64Array(8), hi = new Float64Array(8);
     const cls = new Uint8Array(w * h);   // bit 0-2: canali a 0 · bit 3-5: canali a 255
     const BAND = Math.max(1, Math.floor(2_000_000 / w));
-    if (!info.live) setBusy(true);
     for (let y0 = 0; y0 < h; y0 += BAND) {
       const bh = Math.min(BAND, h - y0);
       let data;
@@ -134,12 +151,12 @@ const Inspector = (() => {
     if (my !== token) return;
     stats = { w, h, n: w * h, hist, lo, hi, basis: info.basis || "", note: info.note || "", live: !!info.live };
     classes = cls; maskW = w; maskH = h;
-    work = computeWork(img);
-    measureSharp(!!info.prelim);
+    doneFor = img;
+    if (info.live) { work = computeWork(img); measureSharp(!!info.prelim); }
     setBusy(false);
     render();
     drawMask();
-    drawView();
+    if (info.live) drawView();
   }
 
   // ---------------- copia ridotta: luminosità, canale più alto, gradiente ----------------
@@ -209,14 +226,14 @@ const Inspector = (() => {
     sharp = { v, where: inArea ? "area" : "all", prelim, chan: work.gchan };
     if (prelim) return;
     // il massimo vale finché le immagini sono confrontabili: stessa risoluzione, stessa area, live o scatti
-    const key = `${work.w}x${work.h}|${inArea ? area.map((f) => f.toFixed(4)).join(",") : "all"}|${stats && stats.live ? "live" : "shot"}|${work.gchan}`;
+    const key = `${work.w}x${work.h}|${inArea ? area.map((f) => f.toFixed(4)).join(",") : "all"}|${isLive ? "live" : "shot"}|${work.gchan}`;
     if (key !== peak.key) peak = { v, key, reset: peak.key !== "" };
     else if (v > peak.v) peak.v = v;
   }
 
   function clear() {
     ++token;
-    stats = null; classes = null; source = null; work = null; sharp = null;
+    stats = null; classes = null; source = null; work = null; sharp = null; doneFor = null;
     if (el.mask) { el.mask.width = el.mask.height = 0; }
     setBusy(false);
     render();
@@ -232,13 +249,12 @@ const Inspector = (() => {
     if (!show) { m.width = m.height = 0; return; }
     if (m.width !== maskW || m.height !== maskH) { m.width = maskW; m.height = maskH; }
     const ctx = m.getContext("2d");
-    const out = ctx.createImageData(maskW, maskH), d = out.data, rule = RULES[ui.rule];
-    for (let i = 0, o = 0; i < classes.length; i++, o += 4) {
-      const c = classes[i];
-      if (!c) continue;
-      if (ui.hi && rule(c >> 3)) { d[o] = 255; d[o + 1] = 32; d[o + 2] = 32; d[o + 3] = 255; }
-      else if (ui.lo && rule(c & 7)) { d[o] = 40; d[o + 1] = 120; d[o + 2] = 255; d[o + 3] = 255; }
-    }
+    // colore già pronto per ognuna delle 64 classi (RGBA in un intero, byte meno significativo per primo): con 24
+    // milioni di pixel la regola calcolata pixel per pixel ritardava il clic
+    const out = ctx.createImageData(maskW, maskH), d = new Uint32Array(out.data.buffer), rule = RULES[ui.rule];
+    const lut = new Uint32Array(64);
+    for (let c = 1; c < 64; c++) lut[c] = ui.hi && rule(c >> 3) ? 0xff2020ff : ui.lo && rule(c & 7) ? 0xffff7828 : 0;
+    for (let i = 0; i < classes.length; i++) if (classes[i]) d[i] = lut[classes[i]];
     ctx.putImageData(out, 0, 0);
   }
 
@@ -616,7 +632,8 @@ const Inspector = (() => {
   function setOpen(on) {
     ui.open = on; saveUi();
     render();
-    if (on && source) analyze(source, lastInfo);
+    // riaperto sulla stessa immagine: i calcoli ci sono già, i segni tornano subito
+    if (on && source && (isLive || doneFor !== source)) analyze(source, lastInfo);
     else { drawMask(); drawView(); }
     onToggle(on);
   }
@@ -686,7 +703,7 @@ const Inspector = (() => {
     el.fcLegend.innerHTML = FALSE_COLORS.filter((f) => f[2]).map(([a, b, c, name]) =>
       `<span><i style="background:rgb(${c.join(",")})"></i>${t(name)}</span><em>${fmtNum(a, 0)}–${fmtNum(Math.min(100, b), 0)} %</em>`).join("");
     el.toggle.onclick = () => setOpen(!ui.open);
-    el.marks.onchange = () => { ui.marks = el.marks.checked; saveUi(); render(); drawMask(); };
+    el.marks.onchange = () => { ui.marks = el.marks.checked; redraw(); };   // anche zebra e falsi colori (drawView)
     el.chipLo.onclick = () => { ui.lo = !ui.lo; saveUi(); render(); drawMask(); };
     el.chipHi.onclick = () => { ui.hi = !ui.hi; saveUi(); render(); drawMask(); };
     for (const tr of el.rules.querySelectorAll("tr[data-rule]")) {

@@ -563,6 +563,10 @@ does not power them during the sequence, an orange warning appears below it (cha
   tries once more. If that is not enough, the sequence <b>pauses</b> (it does not stop) and the message says what to
   check: sort out the camera (battery, cable, card) and click <span class="ui">{ui('Riprendi')}</span>. The app
   reconnects the camera, goes back to the same position and repeats the shot; the photos continue in the same folder.</li>
+<li><b>If the camera or the focuser disappears from USB</b> (cable moved, battery, power dip) the sequence pauses, a notice
+  at the top says so, and the app reconnects it by itself as soon as it is back: the stack resumes from the same shot. It
+  waits for you only if the focuser dropped out during a move and the position does not match: check the stage and click
+  <span class="ui">{ui('Riprendi')}</span>.</li>
 <li><b>The Mac does not go to sleep</b> while the sequence runs: sleep would suspend USB and the camera would
   disappear halfway through the stack. The display can still turn off. Note: closing the lid of a laptop without an
   external monitor puts the Mac to sleep anyway.</li>
@@ -664,7 +668,7 @@ no colour conversion, by <i>fs-rawstat</i>, a small program bundled with the app
 are detected channel by channel. With the simulator the levels are only an estimate.</p>
 <h3>{ui('Esposizione dei light')}</h3>
 {fig("calibrazione-esposizione", [
-    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci (99,5° percentile)')}</i> (the 99.5th percentile, i.e. the brightest parts) or <i>{ui('Media (livello medio)')}</i>.",
+    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci (99,5° percentile)')}</i> (the 99.5th percentile, i.e. the brightest parts), <i>{ui('Luci forti (99,9° percentile)')}</i>, <i>{ui('Punti più chiari (99,99° percentile)')}</i> or <i>{ui('Media (livello medio)')}</i>. The higher the percentile, the better reflections and bright spots are protected, but the subject comes out darker.",
     "<b>Target level</b> as a % of sensor saturation, for example 85% on the highlights.",
     f"<b>{ui('Calcola e imposta il tempo')}</b>: the app takes a few test shots, measures the RAWs and sets the shutter speed, preferring speeds with no burnt-out pixels. ISO and aperture stay as set.",
     "<b>Result</b>: chosen shutter speed, measured level and burnt-out pixels.",
@@ -672,6 +676,14 @@ are detected channel by channel. With the simulator the levels are only an estim
 <p>Bring the focuser to the middle of the stack and turn on the illumination as for the sequence. The exposure is
 computed <b>once, before the stack</b>: changing it from one plane to the next would make the brightness of the frames
 differ.</p>
+<p><b>Check other points.</b> A reflection that is out of focus in the middle of the stack is weaker than when it comes into
+focus. After the calculation, move the focuser to where the reflection or the brightest spot is in focus and click
+<span class="ui">{ui('Verifica in questo punto')}</span>: if the highlights exceed the target there, the shutter speed gets shorter; otherwise it stays.
+You can repeat it at several points; the brightest one counts.</p>
+<p><b>Saturated pixels.</b> After each measurement the card shows, for each channel, how many pixels are already saturated in
+the RAW and how bright the brightest pixel is. A few isolated pixels may be defective sensor pixels; if there are more,
+choose a stricter measure or a lower level. The result is also written to the <i>sequence.json</i> of the stacks shot with
+the same camera, ISO, aperture and shutter speed.</p>
 <h3>{ui('Frame di calibrazione')}</h3>
 {fig("calibrazione-frame", [
     f"<b>Type</b>: <i>{ui('Dark')}</i> (cap on the lens, same ISO and shutter speed as the lights: thermal noise and hot pixels), <i>{ui('Flat')}</i> (evenly lit field, same optics and aperture: vignetting and dust) or <i>{ui('Dark dei flat')}</i> (cap on, same ISO and shutter speed as the flats).",
@@ -1263,8 +1275,9 @@ add(table(["Problem", "What to do"], [
     ["Blurred or doubled photos", "Increase the settle time and the mirror delay; use bulb or the silent shutter if the camera allows it."],
     [f"“{ui('Focus Stack è chiuso')}” on the page", "The app has been closed: reopen it and the page reloads by itself."],
     ["The whole stack is on the same plane: the stage doesn't advance", f"The motor coils are off and the load pulls the stage back at every stop (chapter 12): leave <i>{ui('Alimentale comunque durante la sequenza')}</i> on. Try a small move while watching live view."],
-    ["The sequence paused by itself", f"The shot failed even after reconnecting the camera. Read the message, check battery, cable and card, then click <i>{ui('Riprendi')}</i>: the shot is repeated from the same position."],
+    ["The sequence paused by itself", f"The shot failed even after reconnecting the camera. Read the message, check battery, cable and card, then click <i>{ui('Riprendi')}</i>: the shot is repeated from the same position. If the message says the camera or the focuser is disconnected, it only has to come back on USB: the sequence resumes by itself."],
     ["The camera disappears halfway through the stack", "Usually the Mac went to sleep and suspended USB. During the sequence the app prevents this, but not if you close the lid of a laptop without an external monitor. Also check the camera battery."],
+    ["The focuser or the camera keeps disconnecting", "Check the cables and connect both directly to the Mac or to a USB hub with its own power supply: an unpowered hub may not cope with both. If the camera is powered or charged over USB, turn that option off in its menu."],
     ["The smartphone won't open the progress page", f"The phone must be on the same Wi-Fi network as the Mac; the first time, macOS asks to allow incoming connections (answer Allow). After <i>{ui('Nuovo link')}</i> the old code no longer works."],
 ]))
 

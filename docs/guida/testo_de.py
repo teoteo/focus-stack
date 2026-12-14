@@ -392,6 +392,10 @@ ausgeschaltet und bestromt die App sie während der Serie nicht, erscheint darun
   abgebrochen), und die Meldung sagt, was zu prüfen ist: Bringen Sie die Kamera in Ordnung (Akku, Kabel, Karte) und
   klicken Sie auf <span class="ui">{ui('Riprendi')}</span>. Die App verbindet die Kamera neu, fährt an dieselbe Position
   und wiederholt die Aufnahme; die Fotos landen weiter im selben Ordner.</li>
+<li><b>Wenn die Kamera oder der Fokussierer vom USB verschwindet</b> (Kabel bewegt, Akku, Spannungseinbruch), wird die Serie
+  pausiert, oben erscheint ein Hinweis, und die App verbindet das Gerät selbst wieder, sobald es zurück ist: Der Stapel
+  läuft ab derselben Aufnahme weiter. Auf Sie wartet sie nur, wenn der Fokussierer während einer Bewegung getrennt wurde und
+  die Position nicht mehr stimmt: Prüfen Sie den Schlitten und klicken Sie auf <span class="ui">{ui('Riprendi')}</span>.</li>
 <li><b>Der Mac geht nicht in den Ruhezustand</b>, solange die Serie läuft: Der Ruhezustand würde USB anhalten, und die
   Kamera wäre mitten im Stapel verschwunden. Der Bildschirm darf sich trotzdem ausschalten. Achtung: Wenn Sie den Deckel
   eines Notebooks ohne externen Monitor schließen, geht der Mac trotzdem in den Ruhezustand.</li>
@@ -495,7 +499,7 @@ gemessen, ohne Farbumwandlung, mit <i>fs-rawstat</i>, einem kleinen, in der App 
 LibRaw; ausgebrannte Pixel werden Kanal für Kanal erkannt. Mit dem Simulator sind die Pegel nur eine Schätzung.</p>
 <h3>{ui('Esposizione dei light')}</h3>
 {fig("calibrazione-esposizione", [
-    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci (99,5° percentile)')}</i> (die hellsten Bildteile) oder <i>{ui('Media (livello medio)')}</i>.",
+    f"<b>{ui('Misura su')}</b>: <i>{ui('Luci (99,5° percentile)')}</i> (die hellsten Bildteile), <i>{ui('Luci forti (99,9° percentile)')}</i>, <i>{ui('Punti più chiari (99,99° percentile)')}</i> oder <i>{ui('Media (livello medio)')}</i>. Je höher das Perzentil, desto besser sind Reflexe und helle Punkte geschützt, aber das Motiv wird dunkler.",
     "<b>Zielpegel</b> in % der Sensorsättigung, zum Beispiel 85 % auf den Lichtern.",
     f"<b>{ui('Calcola e imposta il tempo')}</b>: Die App macht einige Testaufnahmen, misst die RAWs und stellt die Belichtungszeit ein, wobei sie Zeiten ohne ausgebrannte Pixel bevorzugt. ISO und Blende bleiben wie eingestellt.",
     "<b>Ergebnis</b>: gewählte Zeit, gemessener Pegel und ausgebrannte Pixel.",
@@ -503,6 +507,14 @@ LibRaw; ausgebrannte Pixel werden Kanal für Kanal erkannt. Mit dem Simulator si
 <p>Fahren Sie den Fokussierer in die Mitte des Stapels und schalten Sie die Beleuchtung wie für die Serie ein. Die
 Belichtung wird <b>einmal vor dem Stapel</b> berechnet: Sie zwischen den Ebenen zu ändern, würde die Helligkeit der
 Bilder unterschiedlich machen.</p>
+<p><b>An anderen Stellen prüfen.</b> Ein Reflex, der in der Mitte des Stapels unscharf ist, ist schwächer als im Fokus. Fahren
+Sie den Fokussierer nach der Berechnung dorthin, wo der Reflex oder der hellste Punkt scharf ist, und klicken Sie auf
+<span class="ui">{ui('Verifica in questo punto')}</span>: Überschreiten die Lichter dort das Ziel, wird die Zeit verkürzt, sonst bleibt sie gleich. Das
+lässt sich an mehreren Stellen wiederholen; die hellste zählt.</p>
+<p><b>Gesättigte Pixel.</b> Nach jeder Messung zeigt die Karte für jeden Kanal, wie viele Pixel im RAW bereits gesättigt sind
+und wie hell das hellste Pixel ist. Wenige einzelne Pixel können defekte Sensorpixel sein; sind es mehr, wählen Sie eine
+strengere Messung oder einen niedrigeren Pegel. Das Ergebnis steht auch in der <i>sequence.json</i> der Stapel, die mit
+derselben Kamera, ISO, Blende und Zeit aufgenommen werden.</p>
 <h3>{ui('Frame di calibrazione')}</h3>
 {fig("calibrazione-frame", [
     f"<b>{ui('Tipo di frame')}</b>: <i>{ui('Dark')}</i> (Objektivdeckel drauf, gleiche ISO und Zeit wie die Lights: thermisches Rauschen und Hotpixel), <i>{ui('Flat')}</i> (gleichmäßig beleuchtetes Feld, gleiche Optik und Blende: Vignettierung und Staub) oder <i>{ui('Dark dei flat')}</i> (Objektivdeckel, gleiche ISO und Zeit wie die Flats).",
@@ -1113,8 +1125,9 @@ add(table(["Problem", "Was tun"], [
     ["Verwackelte oder doppelte Fotos", "Erhöhen Sie die Wartezeit nach der Bewegung und die Spiegelverzögerung; verwenden Sie Bulb oder den lautlosen Verschluss, wenn die Kamera das erlaubt."],
     [f"„{ui('Focus Stack è chiuso')}“ auf der Seite", "Die App wurde beendet: Öffnen Sie sie wieder, dann lädt sich die Seite von selbst neu."],
     ["Der ganze Stapel liegt in derselben Ebene: Der Schlitten rückt nicht vor", f"Die Spulen des Motors sind ausgeschaltet, und die Last schiebt den Schlitten bei jedem Halt zurück (Kapitel 12): Lassen Sie <i>{ui('Alimentale comunque durante la sequenza')}</i> aktiviert. Probieren Sie eine kleine Bewegung und beobachten Sie dabei das Live-View."],
-    ["Die Serie hat von selbst pausiert", f"Die Aufnahme ist auch nach dem Neuverbinden der Kamera nicht gelungen. Lesen Sie die Meldung, prüfen Sie Akku, Kabel und Karte und klicken Sie dann auf <i>{ui('Riprendi')}</i>: Die Aufnahme wird an derselben Position wiederholt."],
+    ["Die Serie hat von selbst pausiert", f"Die Aufnahme ist auch nach dem Neuverbinden der Kamera nicht gelungen. Lesen Sie die Meldung, prüfen Sie Akku, Kabel und Karte und klicken Sie dann auf <i>{ui('Riprendi')}</i>: Die Aufnahme wird an derselben Position wiederholt. Meldet die App, dass Kamera oder Fokussierer getrennt ist, muss das Gerät nur wieder am USB erscheinen: Die Serie läuft von selbst weiter."],
     ["Die Kamera verschwindet mitten im Stapel", "Meist ist der Mac in den Ruhezustand gegangen und hat USB angehalten. Während der Serie verhindert die App das, aber nicht, wenn Sie den Deckel eines Notebooks ohne externen Monitor schließen. Prüfen Sie auch den Akku der Kamera."],
+    ["Fokussierer oder Kamera werden oft getrennt", "Prüfen Sie die Kabel und schließen Sie beide direkt am Mac oder an einem USB-Hub mit eigenem Netzteil an: Ein Hub ohne Netzteil reicht für beide eventuell nicht. Wird die Kamera über USB versorgt oder geladen, schalten Sie diese Option in ihrem Menü aus."],
     ["Das Smartphone öffnet die Fortschrittsseite nicht", f"Das Telefon muss im selben WLAN wie der Mac sein; beim ersten Start fragt macOS, ob eingehende Verbindungen erlaubt werden sollen (antworten Sie Erlauben). Nach <i>{ui('Nuovo link')}</i> gilt der alte Code nicht mehr."],
 ]))
 

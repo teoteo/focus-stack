@@ -16,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import glob
 import math
+import re
+import termios
 import threading
 import time
 
@@ -46,6 +48,25 @@ class FocuserError(Exception):
 
 class LimitError(FocuserError):
     pass
+
+
+class FocuserLost(FocuserError):
+    """La porta seriale non funziona più: adattatore USB sparito (cavo, falso contatto, calo di alimentazione)."""
+
+
+def find_port_again(port: str, hwid: str | None) -> str | None:
+    """Porta da riaprire dopo che il focheggiatore è sparito dall'USB: la stessa se è tornata, altrimenti una con lo
+    stesso hwid (lo stesso adattatore nella stessa presa USB) e lo stesso tipo di nome (cu.usbserial-… o
+    cu.wchusbserial…: i due driver del CH340 creano due porte per lo stesso adattatore)."""
+    ports = list_serial_ports()
+    if any(p["device"] == port for p in ports):
+        return port
+    kind = re.sub(r"[-\d]+$", "", port)
+    if hwid:
+        for p in ports:
+            if p["hwid"] == hwid and re.sub(r"[-\d]+$", "", p["device"]) == kind:
+                return p["device"]
+    return None
 
 
 # Impostazioni motore del firmware: nome -> (comando get, formato comando set, tipo)
@@ -94,6 +115,10 @@ class MyFocuserPro2:
         self._cmd_time = 0.0
         self._last_polled_position: int | None = None
         self._halts = 0   # cresce a ogni STOP: un movimento fermato non va ripetuto (vedi wait_idle)
+        # True quando la porta è sparita dall'USB: il server la riapre da solo appena torna (main.focuser_watch)
+        self.lost = False
+        self.lost_reason = ""
+        self.lost_while_moving = False
 
     def _mark_commanded(self) -> None:
         self.commanded = True
@@ -119,16 +144,49 @@ class MyFocuserPro2:
         time.sleep(2.0)
         self._ser.reset_input_buffer()
 
+    def _lose(self, exc: Exception) -> FocuserLost:
+        """La porta ha dato un errore del sistema (es. «[Errno 6] Device not configured»): l'adattatore USB è
+        sparito, e ogni lettura successiva fallirebbe allo stesso modo anche quando torna (il descrittore vecchio
+        non vale più). Si chiude senza scriverci e si segna come perso: il server la riaprirà."""
+        with self._lock:
+            ser, self._ser = self._ser, None
+            if ser is not None:
+                try:
+                    ser.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            if not self.lost:
+                self.lost_while_moving = self.moving   # la scheda può aver finito il movimento da sola
+            self.lost = True
+            self.lost_reason = str(exc)
+            self.moving = False
+        return FocuserLost(tr("Focheggiatore scollegato dal Mac ({exc})", exc=exc))
+
+    def _not_connected(self) -> FocuserError:
+        if self.lost:   # un comando mentre si aspetta che torni (es. Riprendi premuto prima del ricollegamento)
+            return FocuserLost(tr("Focheggiatore scollegato dal Mac ({exc})", exc=self.lost_reason))
+        return FocuserError(tr("Non connesso"))
+
+    # errori che vogliono dire «porta sparita»; un timeout di scrittura invece no (scheda lenta o bloccata)
+    @staticmethod
+    def _is_port_gone(exc: Exception) -> bool:
+        return isinstance(exc, (OSError, termios.error)) and not isinstance(exc, serial.SerialTimeoutException)
+
     def _query(self, cmd: str, timeout: float = 2.0) -> str:
         with self._lock:
             ser = self._ser
             if ser is None:
-                raise FocuserError(tr("Non connesso"))
-            ser.timeout = timeout
-            ser.reset_input_buffer()
-            ser.write(cmd.encode("ascii"))
-            ser.flush()
-            raw = ser.read_until(b"#", 32)
+                raise self._not_connected()
+            try:
+                ser.timeout = timeout
+                ser.reset_input_buffer()
+                ser.write(cmd.encode("ascii"))
+                ser.flush()
+                raw = ser.read_until(b"#", 32)
+            except Exception as exc:  # noqa: BLE001
+                if self._is_port_gone(exc):
+                    raise self._lose(exc) from exc
+                raise
         if not raw.endswith(b"#"):
             raise FocuserError(tr("Nessuna risposta a {cmd}", cmd=cmd))
         return raw.decode("ascii", "replace")[:-1]
@@ -136,10 +194,15 @@ class MyFocuserPro2:
     def _send(self, cmd: str) -> None:
         with self._lock:
             if self._ser is None:
-                raise FocuserError(tr("Non connesso"))
-            self._ser.reset_input_buffer()
-            self._ser.write(cmd.encode("ascii"))
-            self._ser.flush()
+                raise self._not_connected()
+            try:
+                self._ser.reset_input_buffer()
+                self._ser.write(cmd.encode("ascii"))
+                self._ser.flush()
+            except Exception as exc:  # noqa: BLE001
+                if self._is_port_gone(exc):
+                    raise self._lose(exc) from exc
+                raise
 
     def _value(self, cmd: str, timeout: float = 2.0) -> str:
         # Rimuove esattamente un carattere di prefisso (alcuni prefissi sono cifre).
@@ -286,6 +349,16 @@ class MyFocuserPro2:
     async def connect(self) -> None:
         await asyncio.to_thread(self._connect_blocking)
 
+    async def reopen(self, port: str) -> None:
+        """Riapre la porta dopo che l'adattatore USB era sparito (lo stesso oggetto: sequenza, autofocus e
+        calibrazione ne tengono un riferimento). Aprire la porta riavvia la scheda, che riprende posizione e
+        impostazioni dalla EEPROM: chi chiama confronta la posizione con quella di prima."""
+        def run() -> None:
+            self.port = port
+            self._connect_blocking()
+            self.lost, self.lost_reason = False, ""
+        await asyncio.to_thread(run)
+
     async def disconnect(self, release_coils: bool = False) -> None:
         """Chiude la porta. release_coils: spegne prima le bobine del motore (:99#, firmware build 8) senza
         cambiare l'impostazione «Bobine alimentate a motore fermo»: a motore staccato dall'app non scalda."""
@@ -407,7 +480,7 @@ class MyFocuserPro2:
             "position": self.position, "moving": self.moving, "temperature": self.temperature,
             "has_temp_probe": self.has_temp_probe, "max_step": self.max_step, "firmware": self.firmware,
             "fs_build": self.fs_build, "board": self.board, "can_release_coils": self.can_release_coils,
-            "motor": self.motor, "bounds": [lo, hi],
+            "motor": self.motor, "bounds": [lo, hi], "lost": self.lost,
         }
 
 

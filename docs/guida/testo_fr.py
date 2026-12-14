@@ -398,6 +398,10 @@ section repliable <span class="ui">{ui('Tempi, gioco e scatti per posizione')}</
   message indique quoi vérifier : remettez l'appareil photo en état (batterie, câble, carte) et cliquez sur
   <span class="ui">{ui('Riprendi')}</span>. L'app reconnecte l'appareil photo, revient à la même position et refait la
   photo ; les photos continuent dans le même dossier.</li>
+<li><b>Si l'appareil photo ou le focuser disparaît de l'USB</b> (câble déplacé, batterie, baisse d'alimentation), la séquence
+  se met en pause, un avis s'affiche en haut et l'app le reconnecte toute seule dès son retour : la pile reprend à la même
+  photo. Elle ne vous attend que si le focuser s'est déconnecté pendant un déplacement et que la position ne correspond
+  plus : vérifiez la glissière et cliquez sur <span class="ui">{ui('Riprendi')}</span>.</li>
 <li><b>Le Mac ne se met pas en veille</b> tant que la séquence est en cours : la veille suspendrait l'USB et l'appareil
   photo disparaîtrait au milieu de la pile. L'écran peut quand même s'éteindre. Attention : si vous fermez l'écran d'un
   portable sans moniteur externe, le Mac se met en veille malgré tout.</li>
@@ -501,13 +505,21 @@ conversion des couleurs, avec <i>fs-rawstat</i>, un petit programme fourni avec 
 brûlés sont détectés canal par canal. Avec le simulateur, les niveaux ne sont qu'une estimation.</p>
 <h3>{ui('Esposizione dei light')}</h3>
 {fig("calibrazione-esposizione", [
-    f"<b>{ui('Misura su')}</b> : <i>{ui('Luci')}</i> (le 99,5e centile, c'est-à-dire les parties les plus claires) ou <i>{ui('Media (livello medio)')}</i>.",
+    f"<b>{ui('Misura su')}</b> : <i>{ui('Luci')}</i> (le 99,5e centile, c'est-à-dire les parties les plus claires), <i>{ui('Luci forti (99,9° percentile)')}</i>, <i>{ui('Punti più chiari (99,99° percentile)')}</i> ou <i>{ui('Media (livello medio)')}</i>. Plus le centile est élevé, mieux les reflets et les points clairs sont protégés, mais le sujet est plus sombre.",
     "<b>Niveau cible</b> en % de la saturation du capteur, par exemple 85 % sur les hautes lumières.",
     f"<b>{ui('Calcola e imposta il tempo')}</b> : l'app prend quelques photos d'essai, mesure les RAW et règle le temps de pose, en privilégiant les temps sans pixels brûlés. L'ISO et l'ouverture restent ceux qui sont réglés.",
     "<b>Résultat</b> : temps choisi, niveau mesuré et pixels brûlés.",
 ], layout="side")}
 <p>Amenez le focuser au milieu de la pile et allumez l'éclairage comme pour la séquence. L'exposition se calcule
 <b>une seule fois, avant la pile</b> : la changer d'un plan à l'autre rendrait la luminosité des images différente.</p>
+<p><b>Vérifier à d'autres endroits.</b> Un reflet flou au milieu de la pile est plus faible que lorsqu'il est net. Après le
+calcul, amenez le focuser là où le reflet ou le point le plus clair est net et cliquez sur
+<span class="ui">{ui('Verifica in questo punto')}</span> : si les hautes lumières y dépassent la cible, le temps est raccourci ; sinon il ne change pas.
+Vous pouvez recommencer à plusieurs endroits ; c'est le plus clair qui compte.</p>
+<p><b>Pixels saturés.</b> Après chaque mesure, la fiche indique pour chaque canal combien de pixels sont déjà saturés dans le
+RAW et le niveau du pixel le plus clair. Quelques pixels isolés peuvent être des pixels défectueux du capteur ; s'il y en a
+davantage, choisissez une mesure plus stricte ou un niveau plus bas. Le résultat est aussi écrit dans le
+<i>sequence.json</i> des piles prises avec le même appareil, le même ISO, la même ouverture et le même temps.</p>
 <h3>{ui('Frame di calibrazione')}</h3>
 {fig("calibrazione-frame", [
     f"<b>{ui('Tipo')}</b> : <i>{ui('Dark')}</i> (bouchon sur l'objectif, mêmes ISO et temps de pose que les lights : bruit thermique et pixels chauds), <i>{ui('Flat')}</i> (champ éclairé de façon uniforme, même optique et même ouverture : vignetage et poussières) ou <i>{ui('Dark dei flat')}</i> (bouchon, mêmes ISO et temps de pose que les flats).",
@@ -1124,8 +1136,9 @@ add(table(["Problème", "Que faire"], [
     ["Photos floues ou doublées", "Augmentez l'attente après le mouvement et la temporisation du miroir ; utilisez la pose B ou le déclenchement silencieux si l'appareil le permet."],
     [f"« {ui('Focus Stack è chiuso')} » dans la page", "L'app a été fermée : rouvrez-la et la page se recharge toute seule."],
     ["Toute la pile est sur le même plan : la glissière n'avance pas", f"Les bobines du moteur sont éteintes et la charge fait reculer la glissière à chaque arrêt (chapitre 12) : laissez activée l'option <i>{ui('Alimentale comunque durante la sequenza')}</i>. Faites un essai avec un petit déplacement en regardant la visée en direct."],
-    ["La séquence s'est mise en pause toute seule", f"La photo a échoué même après la reconnexion de l'appareil photo. Lisez le message, vérifiez la batterie, le câble et la carte, puis cliquez sur <i>{ui('Riprendi')}</i> : la photo est refaite à la même position."],
+    ["La séquence s'est mise en pause toute seule", f"La photo a échoué même après la reconnexion de l'appareil photo. Lisez le message, vérifiez la batterie, le câble et la carte, puis cliquez sur <i>{ui('Riprendi')}</i> : la photo est refaite à la même position. Si le message indique que l'appareil photo ou le focuser est déconnecté, il suffit qu'il revienne sur l'USB : la séquence reprend toute seule."],
     ["L'appareil photo disparaît au milieu de la pile", "En général, le Mac s'est mis en veille et a suspendu l'USB. Pendant la séquence, l'app l'en empêche, mais pas si vous fermez l'écran d'un portable sans moniteur externe. Vérifiez aussi la batterie de l'appareil photo."],
+    ["Le focuser ou l'appareil photo se déconnecte souvent", "Vérifiez les câbles et branchez-les directement sur le Mac ou sur un hub USB avec sa propre alimentation : un hub sans alimentation peut ne pas suffire pour les deux. Si l'appareil photo s'alimente ou se recharge par l'USB, désactivez cette option dans son menu."],
     ["Le smartphone n'ouvre pas la page de suivi", f"Le téléphone doit être sur le même réseau Wi-Fi que le Mac ; au premier lancement, macOS demande d'autoriser les connexions entrantes (répondez Autoriser). Après <i>{ui('Nuovo link')}</i>, l'ancien code n'est plus valable."],
 ]))
 

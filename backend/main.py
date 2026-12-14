@@ -25,7 +25,8 @@ from . import calibration, desktop, rawstat, remote, sensor
 from .autofocus import (MODE_DEFAULTS, MODE_KEYS, MODES, AFParams, AutofocusRunner, computed_defaults,
                         expected_width, planned_travel)
 from .camera import GPHOTO_AVAILABLE, CameraError, GPhotoCamera, SimulatedCamera
-from .focuser import FocuserError, LimitError, MyFocuserPro2, SimulatedFocuser, list_serial_ports
+from .focuser import (FocuserError, FocuserLost, LimitError, MyFocuserPro2, SimulatedFocuser, find_port_again,
+                      list_serial_ports)
 from .sequence import SequenceParams, SequenceRunner
 from .updater import AppUpdater, app_version, bundled_firmware
 
@@ -418,7 +419,7 @@ class App:
             "gphoto": GPHOTO_AVAILABLE,
             "sequence": {**st.__dict__, "files": st.files[-3:], "file_count": len(st.files)},
             "calibration": {**self.calib.status.__dict__, "busy": self.calib.busy,
-                            "tool": rawstat.tool_path() is not None},
+                            "tool": rawstat.tool_path() is not None, "last_exposure": self.calib.last_exposure},
             "autofocus": {**self.af.status.__dict__, "busy": self.af.busy, **self.af_view()},
             "sensor": {**self.sensor.status.__dict__, "busy": self.sensor.busy,
                        "iso_choices": sensor.iso_choices(self.camera) if self.camera and self.camera.connected else []},
@@ -557,6 +558,8 @@ async def poll_loop():
                 watchdog(f, last_pos)
                 hold_watchdog(f)
                 last_pos = f.position
+            except FocuserLost:
+                pass   # porta sparita dall'USB: lo segnala e la riapre focuser_watch
             except Exception as exc:  # noqa: BLE001
                 if f.connected and f is app_state.focuser:   # non durante una disconnessione
                     app_state.log(tr("Errore lettura focheggiatore: {exc}", exc=exc), "error")
@@ -574,6 +577,131 @@ async def poll_loop():
             app_state.temp_history.append((time.time(), f.temperature))
         tick += 1
         await asyncio.sleep(0.2 if f and f.moving else 0.5)
+
+
+async def focuser_watch():
+    """Ricollega da solo il focheggiatore sparito dall'USB (cavo mosso, falso contatto, calo di alimentazione).
+
+    La porta persa (MyFocuserPro2.lost) si riapre appena ricompare, sullo stesso oggetto: una sequenza in corso
+    resta in pausa nel frattempo e poi riprende dallo stesso fotogramma. Riaprire la porta riavvia la scheda, che
+    riprende la posizione dalla EEPROM; il firmware la salva solo 10 s dopo l'ultimo movimento, quindi se la
+    scheda era rimasta senza corrente (alimentata dall'USB) il contatore può essere indietro di qualche passo.
+    Se il motore era fermo quando la porta è sparita nessuno l'ha mosso (senza la scheda non si muove): il
+    contatore torna alla posizione di prima. Se invece si stava muovendo la posizione vera non si sa: la sequenza
+    resta in pausa e decide l'utente.
+    """
+    noticed: MyFocuserPro2 | None = None   # focheggiatore di cui si è già segnalata la perdita
+    before = 0
+    failures = 0
+    while True:
+        await asyncio.sleep(1.0)
+        f = app_state.focuser
+        if not f or f.simulated or not f.lost:
+            noticed = None
+            continue
+        if noticed is not f:
+            noticed, before, failures = f, f.position, 0
+            msg = tr("Focheggiatore scollegato dal Mac: lo ricollego appena torna. Controlla il cavo USB.")
+            app_state.alarm, app_state.alarm_kind = msg, "focuser_lost"
+            app_state.log("⚠ " + tr("Focheggiatore scollegato dal Mac ({exc}): lo ricollego appena torna",
+                                    exc=f.lost_reason))
+        port = find_port_again(f.port, app_state.cfg.get("focuser_hwid"))
+        if not port:
+            continue
+        try:
+            async with app_state.focuser_lock:
+                if app_state.focuser is not f or not f.lost:   # «Disconnetti» o «Connetti» nel frattempo
+                    continue
+                await f.reopen(port)
+        except Exception as exc:  # noqa: BLE001  (porta appena ricomparsa e non ancora pronta, scheda che non risponde)
+            failures += 1
+            if failures == 3:
+                app_state.log(tr("Il focheggiatore non risponde ancora ({exc}): riprovo", exc=exc), "error")
+            await asyncio.sleep(2.0)
+            continue
+        noticed = None
+        if app_state.alarm_kind == "focuser_lost":
+            app_state.alarm, app_state.alarm_kind = "", ""
+        app_state.log(tr("Focheggiatore ricollegato su {port} (posizione {pos})", port=port, pos=f.position))
+        runner = app_state.runner
+        waiting = runner.busy and runner.waiting_focuser
+        if f.position != before and not f.lost_while_moving:
+            now = f.position
+            try:
+                await f.sync(before)
+                app_state.log("⚠ " + tr("Dopo il ricollegamento la scheda indicava {now} invece di {before} (la "
+                                        "posizione salvata prima dell'ultimo movimento): contatore riportato a "
+                                        "{before}",
+                                        now=now, before=before))
+            except FocuserError as exc:
+                app_state.log(tr("Errore: {exc}", exc=exc), "error")
+        elif f.position != before:
+            msg = tr("il focheggiatore si è scollegato durante un movimento: dopo il ricollegamento la posizione è "
+                     "{now} (prima {before}). Controlla la slitta, poi premi Riprendi: lo scatto si ripete dalla "
+                     "posizione prevista", now=f.position, before=before)
+            app_state.log("⚠ " + msg)
+            if waiting:
+                runner.status.message = msg
+            continue
+        if waiting:
+            runner.resume()
+
+
+async def camera_visible(cam) -> bool:
+    """La fotocamera è di nuovo sull'USB? Si riconosce dal nome del driver (come all'apertura dell'app)."""
+    if cam.simulated:
+        return getattr(cam, "lost", "") != "unplugged"
+    if not GPHOTO_AVAILABLE or not cam.driver:
+        return False
+    try:
+        return any(c["model"] == cam.driver for c in await GPhotoCamera.detect())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def camera_watch():
+    """Ricollega da sola la fotocamera sparita dall'USB (batteria, cavo, calo di alimentazione, fotocamera spenta e
+    riaccesa). Se ne accorge chi scatta: dopo uno scatto fallito la sequenza (e l'autofocus) provano a ricollegarla,
+    e se non ci riescono la fotocamera resta segnata come sparita (GPhotoCamera.gone). Da lì si controlla ogni pochi
+    secondi se è tornata; appena c'è si apre una nuova sessione sullo stesso oggetto e una sequenza in pausa
+    riprende da sola dallo stesso scatto."""
+    noticed = None   # fotocamera di cui si è già segnalata la perdita
+    failures = 0
+    while True:
+        await asyncio.sleep(3.0)
+        cam = app_state.camera
+        if not cam or not cam.gone or cam.connected:
+            noticed = None
+            continue
+        runner = app_state.runner
+        # chi sta ancora ritentando lo scatto non va disturbato: la sequenza la si aiuta solo quando aspetta
+        if (runner.busy and not runner.waiting_camera) or app_state.af.busy or app_state.calib.busy \
+                or app_state.sensor.busy:
+            continue
+        if noticed is not cam:
+            noticed, failures = cam, 0
+            msg = tr("Fotocamera scollegata dal Mac: la ricollego appena torna. Controlla che sia accesa, la batteria "
+                     "e il cavo USB.")
+            app_state.alarm, app_state.alarm_kind = msg, "camera_lost"
+            app_state.log("⚠ " + msg)
+        if not await camera_visible(cam):
+            continue
+        try:
+            async with app_state.camera_lock:
+                if app_state.camera is not cam or cam.connected:   # «Connetti» o «Disconnetti» nel frattempo
+                    continue
+                await cam.reconnect()
+        except Exception as exc:  # noqa: BLE001  (appena accesa può non rispondere ancora)
+            failures += 1
+            if failures == 3:
+                app_state.log(tr("La fotocamera c'è ma non si ricollega ancora ({exc}): riprovo", exc=exc), "error")
+            continue
+        noticed = None
+        if app_state.alarm_kind == "camera_lost":
+            app_state.alarm, app_state.alarm_kind = "", ""
+        app_state.log(tr("Fotocamera ricollegata: {model}", model=cam.model))
+        if runner.busy and runner.waiting_camera:
+            runner.resume()
 
 
 def watchdog(f: MyFocuserPro2, last_pos: int | None) -> None:
@@ -632,6 +760,8 @@ async def update_check_loop():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(poll_loop())
+    watch_task = asyncio.create_task(focuser_watch())
+    cam_watch_task = asyncio.create_task(camera_watch())
     update_task = asyncio.create_task(update_check_loop())
     app_state.log(tr("Server avviato (Focus Stack {version})", version=app_state.updater.describe()["version"]))
     async def remote_on_boot() -> None:
@@ -649,6 +779,8 @@ async def lifespan(_: FastAPI):
         remote_task.cancel()
     await app_state.remote.stop()
     task.cancel()
+    watch_task.cancel()
+    cam_watch_task.cancel()
     update_task.cancel()
     if app_state.focuser:
         await app_state.focuser.disconnect(release_coils=release_coils_on_disconnect())
@@ -889,6 +1021,8 @@ async def _focuser_connect(body: FocuserConnect):
     app_state.log(tr("Connessione focheggiatore {port}…", port=tr("simulatore") if f.simulated else f.port))
     await f.connect()
     app_state.focuser = f
+    if app_state.alarm_kind == "focuser_lost":
+        app_state.alarm, app_state.alarm_kind = "", ""
     app_state.apply_limits()
     if not body.simulate:
         app_state.cfg["focuser_port"] = body.port
@@ -1289,6 +1423,8 @@ async def _camera_connect(body: CameraConnect):
         cam.focus_position = lambda: (app_state.focuser.position
                                       if app_state.focuser and app_state.focuser.connected else None)
     app_state.camera = cam
+    if app_state.alarm_kind == "camera_lost":
+        app_state.alarm, app_state.alarm_kind = "", ""
     if not cam.simulated and cam.driver:
         app_state.cfg["camera_driver"] = cam.driver   # per ricollegarla da sola alla prossima apertura
         store.save(app_state.cfg)
@@ -1303,6 +1439,8 @@ async def camera_disconnect():
     if app_state.camera:
         await app_state.camera.disconnect()
         app_state.camera = None
+        if app_state.alarm_kind == "camera_lost":
+            app_state.alarm, app_state.alarm_kind = "", ""
         app_state.log(tr("Fotocamera disconnessa"))
     return {"ok": True}
 
@@ -1570,6 +1708,9 @@ async def sequence_start(body: SequenceBody):
         found = calibration.match(calibration.list_library(data["output_root"]), ctx.get("camera"), profile, body.bulb_s)
         if found:
             ctx["calibration"] = found
+    chk = app_state.calib.exposure_check(ctx.get("camera"))   # pixel saturi già negli scatti di prova
+    if chk:
+        ctx["exposure_check"] = chk
     app_state.runner.start(SequenceParams(**data), ctx,   # verifica anche i fine corsa
                            hold_coils=bool(app_state.cfg.get("coil_during_sequence", True)))
     app_state.new_shot_group("sequence")   # partita davvero: la striscia del visualizzatore ricomincia
@@ -1720,7 +1861,8 @@ class CalibrationStart(BaseModel):
 
 class ExposureBody(BaseModel):
     target_pct: float = 85
-    stat: str = "highlights"       # "highlights" (99,5° percentile) o "mean"
+    stat: str = "highlights"       # "highlights" (99,5° percentile), "p99_9", "p99_99" o "mean"
+    verify: bool = False           # verifica nella posizione attuale: il tempo già scelto può solo accorciarsi
 
 
 def calibration_view() -> dict:
@@ -1776,7 +1918,7 @@ async def calibration_stop():
 async def exposure_auto(body: ExposureBody):
     """Esposizione dei light: una volta, prima della pila, alla posizione attuale (mai fotogramma per fotogramma)."""
     not_running()
-    if body.stat not in ("highlights", "mean"):
+    if body.stat not in rawstat.STATS:
         raise ValueError(tr("Misura non valida"))
     if not 1 <= body.target_pct <= 99:
         raise ValueError(tr("Livello obiettivo: da 1 a 99 %"))
@@ -1785,7 +1927,7 @@ async def exposure_auto(body: ExposureBody):
         raise ValueError(tr("Con la posa B il tempo si imposta a mano: azzera «Posa B» per l'esposizione automatica"))
     seq = app_state.cfg["sequence"]
     app_state.calib.pause_s = (seq.get("post_shot_ms") or 0) / 1000
-    app_state.calib.start_exposure(body.target_pct, body.stat, (seq.get("mirror_delay_ms") or 0) / 1000)
+    app_state.calib.start_exposure(body.target_pct, body.stat, (seq.get("mirror_delay_ms") or 0) / 1000, body.verify)
     app_state.cfg.setdefault("calibration", {}).update(light_target_pct=body.target_pct, light_stat=body.stat)
     store.save(app_state.cfg)
     return {"ok": True}
