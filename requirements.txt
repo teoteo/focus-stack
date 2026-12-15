@@ -2,3 +2,6 @@ fastapi>=0.110
 uvicorn[standard]>=0.29
 pyserial>=3.5
 gphoto2>=2.5
+# solo fuori da macOS (dove bastano sips e CoreImage): anteprime e codice QR
+pillow>=10; sys_platform != "darwin"
+segno>=1.6; sys_platform != "darwin"

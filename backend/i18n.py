@@ -2,13 +2,18 @@
 
 Le chiavi sono i testi italiani, con segnaposto {nome}; le traduzioni stanno in
 web/lang/<lingua>-*.json ({chiave italiana: traduzione}), condivise con la pagina. L'italiano
-non ha file: la chiave è già il testo. "auto" segue la lingua di macOS.
+non ha file: la chiave è già il testo. "auto" segue la lingua del sistema.
+Su Linux le frasi che nominano il Mac cambiano in system_texts.py.
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
+
+from .paths import IS_LINUX, IS_MAC
+from .system_texts import linux_strings
 
 SUPPORTED = ("it", "en", "fr", "de", "es")
 FALLBACK = "en"
@@ -19,7 +24,14 @@ _cache: dict[str, tuple[tuple, dict]] = {}
 
 
 def system_language() -> str:
-    """Prima lingua preferita di macOS (Impostazioni › Generali › Lingua e zona), se supportata."""
+    """Prima lingua preferita del sistema, se supportata. macOS: Impostazioni › Generali › Lingua e zona.
+    Linux: le variabili della sessione, nell'ordine in cui le leggono gli altri programmi."""
+    if not IS_MAC:
+        for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+            code = os.environ.get(var, "").split(":")[0][:2].lower()
+            if code:
+                return code if code in SUPPORTED else FALLBACK
+        return FALLBACK
     try:
         out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True,
                              text=True, timeout=2).stdout
@@ -46,9 +58,10 @@ def current() -> str:
 
 def strings(code: str) -> dict:
     """Tutte le traduzioni di una lingua (file web/lang/<code>-*.json uniti), rilette se cambiano."""
-    if code == "it":
+    if code == "it" and not IS_LINUX:
         return {}
-    files = sorted(LANG_DIR.glob(f"{code}-*.json"))
+    # l'italiano non ha file; su Linux servono le chiavi (di una lingua qualsiasi) per cambiare quelle sul Mac
+    files = sorted(LANG_DIR.glob(f"{'en' if code == 'it' else code}-*.json"))
     sig = tuple((p.name, p.stat().st_mtime_ns) for p in files)
     cached = _cache.get(code)
     if cached and cached[0] == sig:
@@ -59,6 +72,8 @@ def strings(code: str) -> dict:
             merged.update(json.loads(p.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError):
             pass
+    if IS_LINUX:
+        merged = linux_strings({} if code == "it" else merged, list(merged), code)
     _cache[code] = (sig, merged)
     return merged
 

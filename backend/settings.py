@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import json
 import threading
-from pathlib import Path
+from . import paths
 
-CONFIG_DIR = Path.home() / "Library" / "Application Support" / "MyFocuserStack"
+CONFIG_DIR = paths.config_dir()
 CONFIG_FILE = CONFIG_DIR / "settings.json"
 
 DEFAULTS: dict = {
@@ -27,7 +27,7 @@ DEFAULTS: dict = {
         "gear_ratio": 1.0,         # giri motore per giro della manopola
         "um_per_knob_rev": 100.0,  # corsa della micrometrica per giro (µm)
     },
-    "output_root": str(Path.home() / "Pictures" / "FocusStack"),
+    "output_root": str(paths.user_dir("PICTURES", "Pictures") / "FocusStack"),
     # Pulsanti Allontana/Avvicina: ampiezze per decine da 1 a jog_max passi; jog_hold = tenendo
     # premuto il motore si muove senza fermarsi fino al rilascio
     "jog_max": 1000,

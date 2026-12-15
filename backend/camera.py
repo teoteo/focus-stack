@@ -1,9 +1,9 @@
 """Controllo fotocamera Sony / Nikon / Canon tramite libgphoto2 (python-gphoto2) + simulatore.
 
 Una sessione PTP persistente viene tenuta aperta su un unico thread dedicato
-(libgphoto2 non è thread-safe). macOS (ptpcamerad / mscamerad-xpc) tende a
-reclamare la fotocamera appena collegata: i processi vengono terminati prima
-di aprire la sessione.
+(libgphoto2 non è thread-safe). Il sistema tende a reclamare la fotocamera appena
+collegata (macOS: ptpcamerad, mscamerad-xpc; Linux: GVFS): quei processi vengono
+terminati prima di aprire la sessione (desktop.free_camera).
 """
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import asyncio
 import os
 import re
 import struct
-import subprocess
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import desktop
 from .i18n import tr
 
 try:
@@ -37,16 +37,8 @@ SETTING_KEYS: dict[str, list[str]] = {
     "capturetarget": ["capturetarget"],
 }
 
-MACOS_CAMERA_DAEMONS = ["ptpcamerad", "mscamerad-xpc", "PTPCamera"]
-
-
 class CameraError(Exception):
     pass
-
-
-def release_from_macos() -> None:
-    for name in MACOS_CAMERA_DAEMONS:
-        subprocess.run(["killall", "-9", name], capture_output=True)
 
 
 class GPhotoCamera:
@@ -112,7 +104,7 @@ class GPhotoCamera:
     def _detect_blocking() -> list[dict]:
         if not GPHOTO_AVAILABLE:
             raise CameraError(tr("python-gphoto2 non installato (pip install gphoto2)"))
-        release_from_macos()
+        desktop.free_camera()
         time.sleep(0.3)
         cams = gp.check_result(gp.gp_camera_autodetect())
         return [{"model": name, "port": addr} for name, addr in cams]
@@ -127,7 +119,7 @@ class GPhotoCamera:
             raise CameraError(tr("python-gphoto2 non installato (pip install gphoto2)"))
         last_err = None
         for attempt in range(4):
-            release_from_macos()
+            desktop.free_camera()
             time.sleep(0.4 + attempt * 0.4)
             cam = gp.Camera()
             try:

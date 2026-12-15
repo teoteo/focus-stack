@@ -24,7 +24,7 @@ const I18N_ATTRS = ["title", "placeholder", "aria-label", "alt"];
 const squash = (s) => s.replace(/\s+/g, " ").trim();
 
 function translateDom(root = document.body) {
-  if (LANG === "it") return;
+  if (LANG === "it" && !Object.keys(STRINGS).length) return;   // su Linux anche l'italiano ha testi propri
   const walk = (el) => {
     if (el.nodeType !== 1 || el.hasAttribute("data-i18n-skip") || ["SCRIPT", "STYLE"].includes(el.tagName)) return;
     for (const a of I18N_ATTRS) {

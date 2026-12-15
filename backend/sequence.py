@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -12,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import power, summary
+from . import desktop, power, summary
 from .focuser import FocuserLost
 from .i18n import tr
 
@@ -73,21 +72,11 @@ class SequenceStatus:
     live_ok: bool = False        # il live view può restare acceso: la slitta sta ancora raggiungendo l'inizio
 
 
-# suoni di sistema di macOS: uno chiaro se la sequenza è completata, uno grave se si è fermata per un errore
-END_SOUND_OK = "/System/Library/Sounds/Glass.aiff"
-END_SOUND_ERROR = "/System/Library/Sounds/Basso.aiff"
-
-
 def play_end_sound(ok: bool, times: int = 3) -> None:
-    """Suona a fine sequenza senza bloccare: afplay in un thread, ripetuto per farsi sentire anche da lontano."""
-    sound = END_SOUND_OK if ok else END_SOUND_ERROR
-
+    """Suona a fine sequenza senza bloccare: in un thread, ripetuto per farsi sentire anche da lontano."""
     def run() -> None:
         for _ in range(times):
-            try:
-                subprocess.run(["afplay", sound], timeout=10, check=False,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except (OSError, subprocess.TimeoutExpired):
+            if not desktop.play_sound(ok):
                 return
     threading.Thread(target=run, daemon=True).start()
 

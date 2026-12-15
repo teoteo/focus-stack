@@ -21,7 +21,7 @@ from . import flasher
 from . import i18n
 from .i18n import tr
 from .optics import manifest_optics
-from . import calibration, desktop, rawstat, remote, sensor
+from . import cache, calibration, desktop, images, paths, rawstat, remote, sensor
 from .autofocus import (MODE_DEFAULTS, MODE_KEYS, MODES, AFParams, AutofocusRunner, computed_defaults,
                         expected_width, planned_travel)
 from .camera import GPHOTO_AVAILABLE, CameraError, GPhotoCamera, SimulatedCamera
@@ -31,7 +31,7 @@ from .sequence import SequenceParams, SequenceRunner
 from .updater import AppUpdater, app_version, bundled_firmware
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-CACHE_DIR = Path.home() / "Library" / "Caches" / "MyFocuserStack"
+CACHE_DIR = paths.cache_dir()
 BROWSER_FORMATS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 PREVIEW_PX = 1200
 CODE_DIRS = (Path(__file__).resolve().parent, WEB_DIR)
@@ -498,41 +498,28 @@ _render_locks: dict[str, asyncio.Lock] = {}
 
 async def render_image(src: str, size: str) -> Path:
     """Restituisce un file visualizzabile dal browser: l'originale se è già JPEG/PNG,
-    altrimenti una conversione (anche da RAW) con `sips` di macOS, in cache."""
+    altrimenti una conversione (anche da RAW, vedi images.py), in cache."""
     path = Path(src)
     if not path.exists():
         raise HTTPException(404, tr("File non trovato"))
     if path.suffix.lower() in BROWSER_FORMATS:
-        # sips -Z ingrandirebbe le immagini piccole: l'anteprima serve solo se l'originale è grande
-        if size == "full" or max(await image_size(path)) <= PREVIEW_PX:
+        # l'anteprima serve solo se l'originale è grande
+        if size == "full" or max(await images.size(path)) <= PREVIEW_PX:
             return path
     key = hashlib.sha1(f"{path}:{path.stat().st_mtime_ns}:{size}".encode()).hexdigest()[:20]
     out = CACHE_DIR / f"{key}.jpg"
     lock = _render_locks.setdefault(key, asyncio.Lock())
     async with lock:
-        if not out.exists():
+        if out.exists():
+            cache.touch(out)        # usata di recente: la pulizia della cache la tiene
+        else:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            args = ["sips", "-s", "format", "jpeg", "-s", "formatOptions", "92"]
-            if size == "preview" and max(await image_size(path)) > PREVIEW_PX:
-                args += ["-Z", str(PREVIEW_PX)]
             tmp = out.with_suffix(".part.jpg")
-            proc = await asyncio.create_subprocess_exec(*args, str(path), "--out", str(tmp),
-                                                        stdout=asyncio.subprocess.DEVNULL,
-                                                        stderr=asyncio.subprocess.DEVNULL)
-            await proc.wait()
-            if proc.returncode != 0 or not tmp.exists():
+            if not await images.to_jpeg(path, tmp, 92, PREVIEW_PX if size == "preview" else None):
                 raise HTTPException(415, tr("Impossibile convertire {name}", name=path.name))
             tmp.replace(out)
     _render_locks.pop(key, None)
     return out
-
-
-async def image_size(path: Path) -> tuple[int, int]:
-    proc = await asyncio.create_subprocess_exec("sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path),
-                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    out, _ = await proc.communicate()
-    vals = [int(line.split(":")[1]) for line in out.decode().splitlines() if "pixel" in line]
-    return (vals[0], vals[1]) if len(vals) == 2 else (0, 0)
 
 
 async def warm_cache(src: str) -> None:
@@ -757,12 +744,22 @@ async def update_check_loop():
         await asyncio.sleep(60)
 
 
+async def cache_prune_loop():
+    """Tiene la cache delle immagini sotto cache.LIMIT_BYTES: all'avvio e poi ogni cache.INTERVAL_S."""
+    while True:
+        removed, freed = await asyncio.to_thread(cache.prune, CACHE_DIR)
+        if removed:
+            app_state.log(tr("Cache delle immagini ripulita: {n} file, {mb} MB", n=removed, mb=round(freed / 1024 ** 2)))
+        await asyncio.sleep(cache.INTERVAL_S)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(poll_loop())
     watch_task = asyncio.create_task(focuser_watch())
     cam_watch_task = asyncio.create_task(camera_watch())
     update_task = asyncio.create_task(update_check_loop())
+    prune_task = asyncio.create_task(cache_prune_loop())
     app_state.log(tr("Server avviato (Focus Stack {version})", version=app_state.updater.describe()["version"]))
     async def remote_on_boot() -> None:
         # in background: al riavvio la porta può restare occupata qualche secondo dal server vecchio
@@ -782,6 +779,7 @@ async def lifespan(_: FastAPI):
     watch_task.cancel()
     cam_watch_task.cancel()
     update_task.cancel()
+    prune_task.cancel()
     if app_state.focuser:
         await app_state.focuser.disconnect(release_coils=release_coils_on_disconnect())
     if app_state.camera:
@@ -807,6 +805,10 @@ async def connect_on_boot() -> None:
     port, hwid = cfg.get("focuser_port"), cfg.get("focuser_hwid")
     if port and not (app_state.focuser and app_state.focuser.connected):
         found = next((p for p in list_serial_ports() if p["device"] == port), None)
+        if paths.IS_LINUX and hwid and not (found and found["hwid"] == hwid):
+            # su Linux ttyUSB0, ttyUSB1… seguono l'ordine di collegamento: lo stesso adattatore si ritrova dall'hwid
+            found = next((p for p in list_serial_ports() if p["hwid"] == hwid), None)
+            port = found["device"] if found else port
         if found and (not hwid or not found["hwid"] or found["hwid"] == hwid):
             try:
                 async with app_state.focuser_lock:
@@ -1990,7 +1992,7 @@ async def log_export():
         head.append(f"{tr('Focheggiatore')}: {tr('non connesso')}")
     head.append(f"{tr('Fotocamera')}: {c.model if c and c.connected else tr('non connessa')}")
     parts = ["\n".join(head), "== " + tr("Registro"), "\n".join(app_state.log_lines)]
-    logs = Path.home() / "Library" / "Logs"
+    logs = paths.log_dir()
     for name in ("FocusStack.log", "FocusStack-app.log"):
         try:
             lines = (logs / name).read_text(errors="replace").splitlines()[-300:]
@@ -2001,10 +2003,7 @@ async def log_export():
     text = "\n\n".join(parts) + "\n"
     text = re.sub(r"([?&]k=)[A-Za-z0-9_-]+", r"\1…", text)          # chiave del link dello smartphone
     text = text.replace(str(Path.home()), "~")                         # nome dell'utente nei percorsi
-    out_dir = Path.home() / "Downloads"
-    if not out_dir.is_dir():
-        out_dir = Path.home()
-    path = out_dir / f"FocusStack-registro-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    path = paths.downloads_dir() / f"FocusStack-registro-{time.strftime('%Y%m%d-%H%M%S')}.txt"
     path.write_text(text, encoding="utf-8")
     desktop.reveal(path)
     return {"ok": True, "path": str(path), "name": path.name}
@@ -2056,10 +2055,7 @@ async def sensor_export():
     prof = app_state.sensor_profile()
     if not prof:
         raise ValueError(tr("Nessuna analisi del sensore per questa fotocamera"))
-    out_dir = Path.home() / "Downloads"
-    if not out_dir.is_dir():
-        out_dir = Path.home()
-    path = out_dir / f"FocusStack-sensore-{sensor.safe_name(prof['camera']['model'])}-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+    path = paths.downloads_dir() / f"FocusStack-sensore-{sensor.safe_name(prof['camera']['model'])}-{time.strftime('%Y%m%d-%H%M%S')}.csv"
     path.write_text(sensor.csv_text(prof), encoding="utf-8")
     desktop.reveal(path)
     return {"ok": True, "path": str(path), "name": path.name}
@@ -2431,6 +2427,7 @@ async def lang_js():
     """Lingua effettiva e traduzioni per la pagina, caricate prima degli script dell'interfaccia."""
     code = i18n.current()
     body = (f"window.FS_LANG = {json.dumps(code)};\n"
+            f"window.FS_PLATFORM = {json.dumps('linux' if paths.IS_LINUX else 'mac')};\n"
             f"window.FS_STRINGS = {json.dumps(i18n.strings(code), ensure_ascii=False)};\n")
     return Response(body, media_type="text/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
 

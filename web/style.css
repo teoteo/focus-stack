@@ -172,7 +172,7 @@ input, select {
 /* Safari disegna i <select> con lo stile di sistema (più bassi, bordi e frecce propri):
    aspetto personalizzato, stessa altezza e bordo dei campi di testo */
 select {
-  -webkit-appearance: none; appearance: none; height: 40px; line-height: 1.2; padding-right: 34px; cursor: pointer;
+  -webkit-appearance: none; appearance: none; height: 40px; line-height: 1.2; padding: 0 34px 0 11px; cursor: pointer;
   background-image: var(--select-arrow); background-repeat: no-repeat; background-position: right 12px center;
   background-size: 12px 8px; text-overflow: ellipsis;
 }

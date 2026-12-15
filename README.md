@@ -4,7 +4,7 @@
 
 *English · [Italiano](README.it.md)*
 
-Controls, from a Mac app or a web browser, a DIY **myFocuserPro2** or **Ardufocus** focuser mounted on a
+Controls, from a Mac app or, on Linux and Mac, a web browser, a DIY **myFocuserPro2** or **Ardufocus** focuser mounted on a
 microscope and a **Sony / Nikon / Canon** camera over USB, running automatic
 *move → settle → shoot* sequences ready for **Helicon Focus**.
 
@@ -90,6 +90,35 @@ Arduino bootloader, without avrdude or the Arduino IDE. The app picks the firmwa
 (myFocuserPro2 or Ardufocus). The Ardufocus does not reset over USB: during the update the app asks you
 to press the focuser's reset button.
 
+### Linux
+
+For 64-bit PCs (`x86_64`) and ARM computers such as the Raspberry Pi 4 and 5 (`aarch64`), with glibc 2.35 or later:
+Ubuntu 22.04, Debian 12, Linux Mint 21, Raspberry Pi OS 12, Fedora and newer. Everything is included, Python too.
+
+- **Ubuntu, Debian, Mint, Raspberry Pi OS:** download `focus-stack_<version>_amd64.deb` (`arm64` for ARM) from the
+  [latest release](https://github.com/teoteo/focus-stack/releases/latest) and open it, or run
+  `sudo apt install ./focus-stack_<version>_amd64.deb`. When a new version is out the app tells you: download the new
+  package and install it the same way.
+- **Any distribution:** download `FocusStack-<version>-linux-x86_64.tar.gz` (`aarch64` for ARM), extract it and run
+  `./install.sh` in the `focus-stack` folder. It installs into your home folder and asks for the administrator password
+  only for the USB access rules. This version updates itself with **Update and restart**, like the Mac app.
+  `./install.sh --uninstall` removes it.
+
+Open **Focus Stack** from the applications menu: the interface appears in your web browser. Closing the page does *not*
+stop the program; the **⏻** button at the top right does. The log is in `~/.local/state/focus-stack/FocusStack.log`, the
+settings in `~/.config/focus-stack`.
+
+If something does not connect:
+
+- **The focuser's port is not listed.** On Ubuntu 22.04 and other systems the braille display service `brltty` can take
+  over the CH340 adapter. If you do not use a braille display: `sudo apt remove brltty`, then plug the cable in again.
+- **No permission to use the port.** Unplug and replug the cable after installing. If you connect over SSH, add yourself
+  to the port's group (`sudo usermod -aG dialout $USER`), then log out and back in.
+- **The camera is busy.** Focus Stack closes the desktop's automatic camera mount by itself; quit darktable, digiKam or
+  Entangle if they are open.
+- **The phone cannot open the progress page.** Allow the port in the firewall: `sudo ufw allow 8766/tcp`
+  (Fedora: `sudo firewall-cmd --add-port=8766/tcp`).
+
 ## Running
 
 **As a Mac app:** Focus Stack.app starts the server without a Terminal window, shows the interface in
@@ -120,7 +149,7 @@ already included in the `gphoto2` pip package, so Homebrew is not needed for the
 ## Languages
 
 The app speaks **Italian, English, French, German and Spanish**. With *Configuration › Language* set
-to “Automatic” it follows the macOS language (English if it is none of these); a fixed language can
+to “Automatic” it follows the system language (English if it is none of these); a fixed language can
 also be chosen. It applies to the interface, messages, the Log and the app's dialogs.
 
 - Translation keys are the Italian texts; translations live in `web/lang/<lang>-web.json` (page) and
@@ -395,6 +424,11 @@ On the development Mac you need `gh` authenticated (`gh auth login`), `arduino-c
 5. Attach the PDF guides (`docs/*.pdf`) with `gh release upload` and write the release notes with
    `gh release edit --notes-file`.
 
+The Linux packages are built by GitHub Actions (`.github/workflows/linux.yml`): publishing the release starts the build
+for `x86_64` and `aarch64`, the packages are tested with the simulators on Ubuntu, Debian and Fedora, and are then
+attached to the release (about 15 minutes). Firmware and guide are taken from the Mac zip. Pushing to the `linux`
+branch builds and tests without publishing.
+
 Installed apps see the new release within 6 hours (or at once with *Check now*).
 
 ## Firmware
@@ -421,11 +455,16 @@ backend/camera.py      camera control (python-gphoto2, persistent session) + sim
 backend/sequence.py    sequence engine
 backend/autofocus.py   autofocus on a point (scan, peak fit, check shot)
 backend/main.py        REST API + status WebSocket
-backend/settings.py    settings in ~/Library/Application Support/MyFocuserStack/
+backend/settings.py    settings (Mac: ~/Library/Application Support/MyFocuserStack/, Linux: ~/.config/focus-stack/)
+backend/paths.py       folders on each system; IS_MAC / IS_LINUX
+backend/desktop.py     opening folders, Trash, sounds, freeing the camera, on each system
+backend/images.py      previews and RAW conversion (sips on Mac; Pillow and fs-rawstat on Linux)
+backend/power.py       keeps the computer awake during a stack
+backend/system_texts.py  wording of the texts that name the system, on Linux
 backend/updater.py     version, updates from GitHub, bundled firmware
 backend/flasher.py     firmware upload to the Arduino (bootloader STK500 protocol)
 backend/i18n.py        current language and server-side translations
-packaging/             app launcher (AppleScript) and icon
+packaging/             Mac app (Swift), Linux packages (packaging/linux) and icon
 build_release.sh       build and publish the universal app
 firmware/              focuser firmware source
 web/index.html …       main interface (PWA, no external dependencies)
@@ -443,6 +482,7 @@ third_party/stb        stb_image.h (JPEG/PNG decoding for the autofocus)
 web/i18n.js, web/lang/ interface and message translations
 docs/guida/            PDF and HTML guide generator (testo_<lang>.py)
 tools/i18n_check.py    translation check
+tools/smoke_test.py    tests an installation with the simulators
 ```
 
 ## Licence

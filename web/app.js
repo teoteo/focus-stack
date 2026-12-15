@@ -2391,6 +2391,14 @@ function bind() {
   $$(".tabs button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
   $("fw-update").onclick = updateFirmware;
   $("up-check").onclick = () => api("/api/app/check").then((a) => toast(a.error || (a.available ? t("Disponibile la versione {v}", { v: a.latest }) : t("Nessun aggiornamento")), !!a.error)).catch((e) => toast(e.message, true));
+  // Su Linux la pagina sta nel browser e chiuderla non ferma il server: serve un modo per uscire. Nell'app per Mac c'è Esci.
+  $("quit-btn").classList.toggle("hidden", window.FS_PLATFORM !== "linux");
+  $("quit-btn").onclick = () => {
+    const busy = running() || !!(S && ((S.calibration && S.calibration.busy) || (S.sensor && S.sensor.busy)));
+    if (!confirm(busy ? t("C'è un lavoro in corso: chiudendo Focus Stack si interrompe. Chiudere lo stesso?")
+      : t("Chiudere Focus Stack? Focheggiatore e fotocamera vengono scollegati."))) return;
+    act(null, () => api("/api/shutdown"));
+  };
   $("theme-btn").onclick = () => {
     const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     applyTheme(t);

@@ -1,0 +1,104 @@
+# Pacchetti per Linux (x86_64 e ARM): compila, prova su più distribuzioni con i simulatori e, quando si pubblica una
+# release, allega .tar.gz e .deb accanto allo zip per Mac.
+# Sul ramo «linux» e a mano (workflow_dispatch) costruisce e prova soltanto: i pacchetti restano fra gli artifact.
+name: Linux
+
+on:
+  push:
+    branches: [linux]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Zip per Mac (firmware e guida)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(tr -d '[:space:]' < VERSION)"
+          mkdir mac
+          gh release download "$V" -p 'FocusStack-*.zip' -D mac || gh release download -p 'FocusStack-*.zip' -D mac
+      - name: Regole USB
+        run: |
+          if udevadm verify --help >/dev/null 2>&1; then udevadm verify packaging/linux/70-focus-stack.rules; fi
+      - name: Pacchetti
+        run: packaging/linux/build.sh mac/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            build/dist/*.tar.gz
+            build/dist/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        image: ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "fedora:latest"]
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - name: Python per lo script di prova
+        run: |
+          if command -v apt-get; then apt-get update -q && apt-get install -yq python3 systemd udev; else dnf install -yq python3 procps-ng; fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist
+      - name: Regole USB
+        run: |
+          if udevadm verify --help >/dev/null 2>&1; then udevadm verify packaging/linux/70-focus-stack.rules; fi
+      - name: Pacchetto .deb
+        if: ${{ !startsWith(matrix.image, 'fedora') }}
+        run: |
+          apt-get install -yq --no-install-recommends ./dist/*.deb
+          LANG=it_IT.UTF-8 python3 tools/smoke_test.py /usr/bin/focus-stack
+          apt-get remove -yq focus-stack
+          test ! -e /opt/focus-stack/focus-stack
+      - name: Archivio .tar.gz
+        run: |
+          HOME="$(mktemp -d)"
+          export HOME
+          tar -xzf dist/*.tar.gz -C "$HOME"
+          "$HOME/focus-stack/install.sh" --no-udev
+          LANG=en_US.UTF-8 python3 tools/smoke_test.py "$HOME/.local/bin/focus-stack"
+          "$HOME/.local/share/focus-stack/install.sh" --uninstall
+          test ! -e "$HOME/.local/share/focus-stack"
+
+  publish:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Allega alla release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.deb --clobber --repo "$GITHUB_REPOSITORY"

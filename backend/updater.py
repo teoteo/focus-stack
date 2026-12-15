@@ -6,6 +6,9 @@ propone l'aggiornamento. L'installazione scarica lo zip della release, lo estrae
 all'app attuale, chiude l'app e la sostituisce con uno script esterno che poi la riapre.
 I file scaricati dall'app stessa non ricevono la "quarantena" di macOS, quindi l'avviso di
 sicurezza compare solo alla prima installazione.
+
+Linux (packaging/linux): l'installazione dall'archivio .tar.gz sta nella home e si aggiorna da sola allo stesso modo;
+quella dal pacchetto .deb appartiene al sistema, quindi la pagina propone solo di scaricare il pacchetto nuovo.
 """
 from __future__ import annotations
 
@@ -13,21 +16,26 @@ import hashlib
 import http.client
 import json
 import os
+import platform
 import re
 import shutil
 import socket
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
 from .i18n import tr
+from .paths import IS_LINUX
 from .settings import CONFIG_DIR
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 GITHUB_REPO = "teoteo/focus-stack"
-ASSET_RE = re.compile(r"^FocusStack-.*\.zip$")
+# Le app per Mac già installate prendono il primo .zip: i pacchetti per Linux non devono mai chiamarsi così.
+ASSET_RE = re.compile(rf"^FocusStack-.*-linux-{re.escape(platform.machine())}\.tar\.gz$" if IS_LINUX
+                      else r"^FocusStack-.*\.zip$")
 CHECK_INTERVAL = 6 * 3600
 RETRY_INTERVAL = 5 * 60      # dopo un controllo non riuscito (per esempio rete non ancora pronta all'avvio)
 INSTALL_TIMEOUT = 5 * 60     # se dopo tanto l'app non si è ancora chiusa, l'installazione non è andata
@@ -49,9 +57,23 @@ def app_version() -> str:
 
 
 def app_bundle() -> Path | None:
-    """Percorso di "Focus Stack.app" se il server è stato avviato dall'app pubblicata."""
+    """Percorso di "Focus Stack.app" se il server è stato avviato dall'app pubblicata. Su Linux la cartella
+    dell'app installata dall'archivio; None per il pacchetto .deb, che l'app non può sostituire da sola."""
     p = os.environ.get("FOCUSSTACK_APP")
+    if IS_LINUX:
+        return Path(p) if p and _is_linux_app(Path(p)) and _package_type(Path(p)) == "archive" else None
     return Path(p) if p and Path(p, "Contents").is_dir() else None
+
+
+def _is_linux_app(d: Path) -> bool:
+    return os.access(d / "focus-stack", os.X_OK) and (d / "app" / "VERSION").is_file()
+
+
+def _package_type(d: Path) -> str:
+    try:
+        return (d / "package-type").read_text().strip()
+    except OSError:
+        return ""
 
 
 def team_id(app: Path) -> str | None:
@@ -193,35 +215,22 @@ class AppUpdater:
         self.install_error = ""
         self.progress = 0.0
         work = Path(tempfile.mkdtemp(prefix="FocusStack-update-"))
-        staged = parent / f".{bundle.stem}-aggiornamento.app"
+        staged = parent / (f".{bundle.name}-aggiornamento" if IS_LINUX else f".{bundle.stem}-aggiornamento.app")
         launched = False
         try:
-            zip_path = work / "FocusStack.zip"
+            zip_path = work / ("FocusStack.tar.gz" if IS_LINUX else "FocusStack.zip")
             self._download(zip_path)
-            try:
-                subprocess.run(["ditto", "-x", "-k", str(zip_path), str(work / "x")], check=True,
-                               capture_output=True)
-            except subprocess.CalledProcessError:
-                raise RuntimeError(tr("Il file scaricato è incompleto o rovinato: riprova")) from None
-            new_app = next((work / "x").glob("*.app"), None)
-            if not new_app or not (new_app / "Contents" / "Info.plist").exists():
-                raise RuntimeError(tr("Il pacchetto scaricato non contiene l'app"))
-            # app firmata Developer ID: si installa solo una versione firmata dallo stesso sviluppatore.
-            # Con la firma ad hoc basta il controllo sha256 del download.
-            team = team_id(bundle)
-            if team:
-                check_signature(new_app, team)
             # copia accanto a quella attuale: lo scambio finale è un semplice rename
             shutil.rmtree(staged, ignore_errors=True)
-            subprocess.run(["ditto", str(new_app), str(staged)], check=True, capture_output=True)
+            (self._unpack_linux if IS_LINUX else self._unpack_mac)(zip_path, work / "x", bundle, staged)
             try:
                 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
                 PENDING_FILE.write_text(json.dumps({"version": self.latest, "from": app_version()}))
             except OSError:
                 pass
             script = work / "installa.sh"
-            script.write_text(_INSTALL_SCRIPT)
-            subprocess.Popen(["/bin/zsh", str(script), str(bundle), str(staged), str(work), str(os.getpid())],
+            script.write_text(_INSTALL_SCRIPT_LINUX if IS_LINUX else _INSTALL_SCRIPT)
+            subprocess.Popen(["/bin/sh" if IS_LINUX else "/bin/zsh", str(script), str(bundle), str(staged), str(work), str(os.getpid())],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
             launched = True
@@ -238,6 +247,34 @@ class AppUpdater:
             if not launched:
                 shutil.rmtree(work, ignore_errors=True)
                 shutil.rmtree(staged, ignore_errors=True)
+
+    @staticmethod
+    def _unpack_mac(zip_path: Path, tmp: Path, bundle: Path, staged: Path) -> None:
+        try:
+            subprocess.run(["ditto", "-x", "-k", str(zip_path), str(tmp)], check=True, capture_output=True)
+        except subprocess.CalledProcessError:
+            raise RuntimeError(tr("Il file scaricato è incompleto o rovinato: riprova")) from None
+        new_app = next(tmp.glob("*.app"), None)
+        if not new_app or not (new_app / "Contents" / "Info.plist").exists():
+            raise RuntimeError(tr("Il pacchetto scaricato non contiene l'app"))
+        # app firmata Developer ID: si installa solo una versione firmata dallo stesso sviluppatore.
+        # Con la firma ad hoc basta il controllo sha256 del download.
+        team = team_id(bundle)
+        if team:
+            check_signature(new_app, team)
+        subprocess.run(["ditto", str(new_app), str(staged)], check=True, capture_output=True)
+
+    @staticmethod
+    def _unpack_linux(tar_path: Path, tmp: Path, bundle: Path, staged: Path) -> None:
+        try:
+            with tarfile.open(tar_path, "r:gz") as t:
+                t.extractall(tmp, filter="data")     # niente percorsi assoluti, «..» o collegamenti fuori dalla cartella
+        except (tarfile.TarError, EOFError, OSError):
+            raise RuntimeError(tr("Il file scaricato è incompleto o rovinato: riprova")) from None
+        new_app = next((d for d in tmp.iterdir() if _is_linux_app(d)), None)
+        if not new_app:
+            raise RuntimeError(tr("Il pacchetto scaricato non contiene l'app"))
+        shutil.copytree(new_app, staged, symlinks=True)
 
     def _download(self, dest: Path) -> None:
         """Scarica lo zip della release. Se la connessione cade riprova e riprende da dove era
@@ -328,4 +365,23 @@ else
 fi
 rm -rf "$WORK"
 open "$OLD"
+"""
+
+# Linux: il server è un solo processo (focus-stack fa exec di Python), quindi basta aspettare il suo pid. La pagina
+# già aperta nel browser si ricarica da sola: l'app riparte senza aprirne un'altra.
+_INSTALL_SCRIPT_LINUX = r"""#!/bin/sh
+OLD="$1"; NEW="$2"; WORK="$3"; SERVER_PID="$4"
+kill -TERM "$SERVER_PID" 2>/dev/null
+i=0
+while kill -0 "$SERVER_PID" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
+kill -KILL "$SERVER_PID" 2>/dev/null
+BACKUP="$OLD-precedente"
+rm -rf "$BACKUP"
+if mv "$OLD" "$BACKUP" && mv "$NEW" "$OLD"; then
+  rm -rf "$BACKUP"
+else
+  [ -d "$OLD" ] || mv "$BACKUP" "$OLD"
+fi
+rm -rf "$WORK"
+cd / && exec "$OLD/focus-stack" --no-browser --port "${FOCUSSTACK_PORT:-8765}"
 """

@@ -14,6 +14,7 @@ watchdog del server che invia STOP se la posizione esce dai limiti.
 from __future__ import annotations
 
 import asyncio
+import errno
 import glob
 import math
 import re
@@ -25,11 +26,14 @@ import serial
 from serial.tools import list_ports
 
 from .i18n import tr
+from .paths import IS_LINUX
 
 
 def list_serial_ports() -> list[dict]:
     ports = []
     for p in list_ports.comports():
+        if IS_LINUX and p.vid is None:
+            continue   # ttyS0…ttyS31: le seriali della scheda madre, quasi sempre inesistenti
         # Su macOS usare /dev/cu.* (non /dev/tty.* che attende il carrier detect)
         dev = p.device.replace("/dev/tty.", "/dev/cu.")
         if "Bluetooth" in dev or "debug-console" in dev:
@@ -139,7 +143,15 @@ class MyFocuserPro2:
 
     # ---------- I/O di basso livello (bloccante, eseguito in thread) ----------
     def _open(self) -> None:
-        self._ser = serial.Serial(self.port, self.baud, timeout=2, write_timeout=2)
+        try:
+            self._ser = serial.Serial(self.port, self.baud, timeout=2, write_timeout=2)
+        except serial.SerialException as exc:
+            if IS_LINUX and exc.errno == errno.EACCES:
+                raise FocuserError(tr("Non hai i permessi per usare {port}. Installa le regole USB di Focus Stack (vedi la "
+                                      "guida per Linux) e ricollega il cavo, oppure aggiungi il tuo utente al gruppo che "
+                                      "possiede la porta (di solito dialout) ed esci e rientra nella sessione",
+                                      port=self.port)) from exc
+            raise
         # L'apertura della porta asserisce DTR e resetta l'Arduino: attendere il boot.
         time.sleep(2.0)
         self._ser.reset_input_buffer()

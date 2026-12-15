@@ -1,0 +1,24 @@
+# Focus Stack: access to the focuser (USB serial adapter) and the camera for the user sitting at the computer.
+# The file number must be lower than 73, where systemd applies the "uaccess" tag.
+ACTION=="remove", GOTO="focus_stack_end"
+
+# Focuser: the USB serial adapters used on Arduino Nano and compatible boards. ModemManager must not probe the port:
+# it would send modem commands to the focuser.
+SUBSYSTEM!="tty", GOTO="focus_stack_camera"
+ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523|7522|5523|55d4|55d3", ENV{.FOCUS_STACK}="1"
+ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001|6015|6010|6014", ENV{.FOCUS_STACK}="1"
+ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{.FOCUS_STACK}="1"
+ATTRS{idVendor}=="067b", ATTRS{idProduct}=="2303|23a3", ENV{.FOCUS_STACK}="1"
+ATTRS{idVendor}=="2341|2a03", ENV{.FOCUS_STACK}="1"
+ENV{.FOCUS_STACK}=="1", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+GOTO="focus_stack_end"
+
+# Cameras: Nikon, Canon, Sony. No USB autosuspend, or the camera can disappear halfway through a stack.
+LABEL="focus_stack_camera"
+SUBSYSTEM!="usb", GOTO="focus_stack_end"
+ENV{DEVTYPE}!="usb_device", GOTO="focus_stack_end"
+ATTR{idVendor}=="04b0|04a9|054c", TAG+="uaccess", ATTR{power/control}="on"
+# the serial adapters above, for the same reason
+ATTR{idVendor}=="1a86", ATTR{idProduct}=="7523|7522|5523|55d4|55d3", ATTR{power/control}="on"
+
+LABEL="focus_stack_end"

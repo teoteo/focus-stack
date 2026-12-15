@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Focus Stack
+GenericName=Focus stacking controller
+Comment=Controls a myFocuserPro2 focuser and a camera to shoot focus stacks
+Comment[it]=Comanda un focheggiatore myFocuserPro2 e una fotocamera per scattare pile di messa a fuoco
+Comment[fr]=Pilote un focuser myFocuserPro2 et un appareil photo pour prendre des piles de mise au point
+Comment[de]=Steuert einen Fokussierer myFocuserPro2 und eine Kamera für Fokusstapel
+Comment[es]=Controla un enfocador myFocuserPro2 y una cámara para hacer pilas de enfoque
+Exec=@EXEC@
+Icon=focus-stack
+Terminal=false
+Categories=Graphics;Photography;Science;
+Keywords=focus;stacking;macro;microscope;camera;
+StartupNotify=false

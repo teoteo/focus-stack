@@ -4,7 +4,7 @@
 
 *[English](README.md) · Italiano*
 
-Controlla da un'app per Mac o da un browser web un focheggiatore DIY **myFocuserPro2** oppure **Ardufocus** montato sul
+Controlla da un'app per Mac o, su Linux e Mac, da un browser web un focheggiatore DIY **myFocuserPro2** oppure **Ardufocus** montato sul
 microscopio e una fotocamera **Sony / Nikon / Canon** via USB, eseguendo sequenze automatiche
 *muovi → attendi → scatta* pronte da elaborare in **Helicon Focus**.
 
@@ -89,6 +89,35 @@ un firmware più vecchio (o quello originale myFocuserPro2), la barra in alto lo
 focheggiatore restano). Il caricamento usa il bootloader dell'Arduino, senza avrdude né Arduino IDE.
 L'app sceglie il firmware adatto alla scheda (myFocuserPro2 o Ardufocus). L'Ardufocus non si
 riavvia da USB: durante l'aggiornamento l'app chiede di premere il tasto reset del focheggiatore.
+
+### Linux
+
+Per PC a 64 bit (`x86_64`) e computer ARM come i Raspberry Pi 4 e 5 (`aarch64`), con glibc 2.35 o successiva: Ubuntu
+22.04, Debian 12, Linux Mint 21, Raspberry Pi OS 12, Fedora e versioni più recenti. È tutto incluso, anche Python.
+
+- **Ubuntu, Debian, Mint, Raspberry Pi OS:** scarica `focus-stack_<versione>_amd64.deb` (`arm64` per ARM)
+  dall'[ultima release](https://github.com/teoteo/focus-stack/releases/latest) e aprilo, oppure
+  `sudo apt install ./focus-stack_<versione>_amd64.deb`. Quando esce una versione nuova l'app lo segnala: scarica il
+  pacchetto nuovo e installalo allo stesso modo.
+- **Qualsiasi distribuzione:** scarica `FocusStack-<versione>-linux-x86_64.tar.gz` (`aarch64` per ARM), estrailo ed
+  esegui `./install.sh` nella cartella `focus-stack`. Si installa nella tua home e chiede la password di amministratore
+  solo per le regole di accesso all'USB. Questa versione si aggiorna da sola con **Aggiorna e riavvia**, come l'app per
+  Mac. Per toglierla: `./install.sh --uninstall`.
+
+Apri **Focus Stack** dal menu delle applicazioni: l'interfaccia appare nel browser. Chiudere la pagina *non* ferma il
+programma; lo fa il pulsante **⏻** in alto a destra. Il registro è in `~/.local/state/focus-stack/FocusStack.log`, le
+impostazioni in `~/.config/focus-stack`.
+
+Se qualcosa non si collega:
+
+- **La porta del focheggiatore non compare.** Su Ubuntu 22.04 e altri sistemi il servizio per i display braille `brltty`
+  può occupare l'adattatore CH340. Se non usi un display braille: `sudo apt remove brltty`, poi ricollega il cavo.
+- **Mancano i permessi per la porta.** Dopo l'installazione stacca e riattacca il cavo. Se ti colleghi via SSH, aggiungi
+  il tuo utente al gruppo della porta (`sudo usermod -aG dialout $USER`), poi esci e rientra nella sessione.
+- **La fotocamera è occupata.** Focus Stack chiude da solo il collegamento automatico del desktop; chiudi darktable,
+  digiKam o Entangle se sono aperti.
+- **Il telefono non apre la pagina dell'avanzamento.** Consenti la porta nel firewall: `sudo ufw allow 8766/tcp`
+  (Fedora: `sudo firewall-cmd --add-port=8766/tcp`).
 
 ## Avvio
 
@@ -403,6 +432,11 @@ Sul Mac di sviluppo servono `gh` autenticato (`gh auth login`), `arduino-cli` co
    Senza `--publish` crea solo `build/dist/FocusStack-<VERSIONE>.zip` per provarla.
 5. Allega le guide PDF (`docs/*.pdf`) con `gh release upload` e scrivi le novità con `gh release edit --notes-file`.
 
+I pacchetti per Linux li costruisce GitHub Actions (`.github/workflows/linux.yml`): pubblicando la release parte la
+compilazione per `x86_64` e `aarch64`, i pacchetti vengono provati con i simulatori su Ubuntu, Debian e Fedora e poi
+allegati alla release (circa 15 minuti). Firmware e guida si prendono dallo zip per Mac. Un push sul ramo `linux`
+costruisce e prova senza pubblicare.
+
 Le app installate vedono la nuova release entro 6 ore (o subito con *Controlla ora*).
 
 ## Firmware
@@ -429,10 +463,16 @@ backend/camera.py    controllo fotocamera (python-gphoto2, sessione persistente)
 backend/sequence.py  motore delle sequenze
 backend/autofocus.py autofocus su un punto (scansione, adattamento del picco, scatto di verifica)
 backend/main.py      API REST + WebSocket di stato
-backend/settings.py  impostazioni in ~/Library/Application Support/MyFocuserStack/
+backend/settings.py  impostazioni (Mac: ~/Library/Application Support/MyFocuserStack/, Linux: ~/.config/focus-stack/)
+backend/paths.py     cartelle su ogni sistema; IS_MAC / IS_LINUX
+backend/desktop.py   apertura delle cartelle, Cestino, suoni, fotocamera occupata, su ogni sistema
+backend/images.py    anteprime e conversione dei RAW (sips su Mac; Pillow e fs-rawstat su Linux)
+backend/power.py     tiene sveglio il computer durante una pila
+backend/system_texts.py  testi che nominano il sistema, su Linux
+tools/smoke_test.py  prova un'installazione con i simulatori
 backend/updater.py   versione, aggiornamenti da GitHub, firmware incluso
 backend/flasher.py   caricamento del firmware sull'Arduino (protocollo STK500 del bootloader)
-packaging/           programma di avvio dell'app (AppleScript)
+packaging/           app per Mac (Swift), pacchetti per Linux (packaging/linux) e icona
 build_release.sh     costruzione e pubblicazione dell'app universale
 firmware/            sorgente del firmware del focheggiatore
 web/index.html …     interfaccia principale (PWA, nessuna dipendenza esterna)

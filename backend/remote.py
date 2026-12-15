@@ -25,8 +25,9 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
-from . import i18n
+from . import cache, i18n, images
 from .i18n import tr
+from .paths import IS_MAC
 
 DEFAULT_PORT = 8766
 # solo per le prove: "127.0.0.1" evita di aprire la porta alla rete (e la richiesta del firewall di macOS)
@@ -54,8 +55,16 @@ def lan_address() -> str | None:
 
 
 def qr_png(text: str, out: Path) -> bool:
-    """Codice QR con il generatore incluso in macOS (CoreImage), senza librerie esterne.
-    Un pixel per modulo: la pagina lo ingrandisce con image-rendering: pixelated."""
+    """Codice QR con un pixel per modulo: la pagina lo ingrandisce con image-rendering: pixelated.
+    macOS: il generatore incluso nel sistema (CoreImage), senza librerie. Altrove la libreria segno."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not IS_MAC:
+        try:
+            import segno
+            segno.make(text, error="m", micro=False).save(str(out), kind="png", scale=1, border=1)
+        except Exception:  # noqa: BLE001
+            return False
+        return out.exists()
     script = """
 ObjC.import('Cocoa'); ObjC.import('CoreImage');
 function run(argv) {
@@ -66,7 +75,6 @@ function run(argv) {
   var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
   return png.writeToFileAtomically(argv[1], true) ? 'ok' : 'fail';
 }"""
-    out.parent.mkdir(parents=True, exist_ok=True)
     try:
         r = subprocess.run(["osascript", "-l", "JavaScript", "-e", script, text, str(out)],
                            capture_output=True, text=True, timeout=10)
@@ -189,17 +197,14 @@ class RemoteServer:
         return app
 
     async def _small(self, src: Path, px: int = MOBILE_PX, quality: int = MOBILE_QUALITY) -> Path | None:
-        """JPEG per il telefono (anteprima o versione per lo zoom), ridotto con sips; tenuto in cache."""
+        """JPEG per il telefono (anteprima o versione per lo zoom), ridotto; tenuto in cache."""
         out = self._cache / f"m{px}-{src.stem}-{src.stat().st_mtime_ns}.jpg"
         if out.exists():
+            cache.touch(out)
             return out
         self._cache.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".part.jpg")
-        proc = await asyncio.create_subprocess_exec(
-            "sips", "-s", "format", "jpeg", "-s", "formatOptions", str(quality), "-Z", str(px),
-            str(src), "--out", str(tmp), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        await proc.wait()
-        if proc.returncode != 0 or not tmp.exists():
+        if not await images.to_jpeg(src, tmp, quality, px):
             return None
         tmp.replace(out)
         return out

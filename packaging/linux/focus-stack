@@ -1,0 +1,15 @@
+#!/bin/sh
+# Avvia Focus Stack: il server Python incluso e la pagina nel browser predefinito. Un secondo avvio riapre solo la
+# pagina (--reuse). Si chiude con ⏻ in alto a destra nella pagina.
+HERE="$(dirname "$(readlink -f "$0")")"
+unset PYTHONHOME PYTHONPATH
+export FOCUSSTACK_APP="$HERE" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
+LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/focus-stack"
+LOG="$LOGDIR/FocusStack.log"
+mkdir -p "$LOGDIR"
+# registro più grande di 1 MB: si tiene il precedente e se ne comincia uno nuovo
+[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"
+# dal Terminale i messaggi restano a video, dall'icona vanno nel registro
+[ -t 1 ] || exec >> "$LOG" 2>&1
+cd "$HERE/app" || exit 1
+exec "$HERE/python/bin/python3" run.py --reuse "$@"

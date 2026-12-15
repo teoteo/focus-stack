@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import power, rawstat
+from . import desktop, power, rawstat
 from .i18n import tr
 from .sequence import now_iso, write_atomic
 from .summary import num
@@ -646,34 +646,13 @@ def match(library: list[dict], camera: dict | None, optics_profile: str, bulb_s:
 
 
 def delete_set(output_root: str, name: str) -> Path:
-    """Sposta nel Cestino la cartella di un set della libreria (recuperabile dal Finder). Solo cartelle dirette
+    """Sposta nel Cestino la cartella di un set della libreria (recuperabile dal gestore di file). Solo cartelle dirette
     di _calibrazione che contengono un calibration.json di Focus Stack."""
-    import os
-    import shutil
-    import subprocess
     root = library_root(output_root).resolve()
     folder = (root / name).resolve()
     if "/" in name or folder.parent != root or not (folder / "calibration.json").is_file():
         raise ValueError(tr("Set di calibrazione non trovato: {name}", name=name))
-    trash = Path.home() / ".Trash"
-    target = trash / name
-    n = 2
-    while target.exists():
-        target = trash / f"{name} {n}"
-        n += 1
-    try:
-        os.rename(folder, target)            # stesso disco: istantaneo
-    except OSError:
-        try:
-            shutil.move(str(folder), str(target))
-        except OSError:
-            # Cestino non raggiungibile da qui (o altro disco): lo sposta il Finder
-            r = subprocess.run(["osascript", "-e", f'tell application "Finder" to delete (POSIX file "{folder}" as alias)'],
-                               capture_output=True, text=True)
-            if r.returncode != 0:
-                raise RuntimeError(tr("Impossibile spostare nel Cestino {name}: {err}", name=name, err=r.stderr.strip()))
-            target = trash / name
-    return target
+    return desktop.move_to_trash(folder)
 
 
 def latest_flat(library: list[dict], model: str | None) -> dict | None:

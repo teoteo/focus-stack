@@ -46,6 +46,22 @@ async def measure(path: str | Path, timeout_s: float = 60) -> dict:
     return data
 
 
+async def render(src: str | Path, dst: str | Path, max_px: int | None = None, timeout_s: float = 90) -> bool:
+    """Sviluppa un RAW in un PPM (fs-rawstat --render): serve dove il sistema non sa aprire i RAW (Linux)."""
+    exe = tool_path()
+    if exe is None:
+        return False
+    proc = await asyncio.create_subprocess_exec(str(exe), "--render", str(src), str(dst),
+                                                *(["--max", str(max_px)] if max_px else []),
+                                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), timeout_s)
+    except asyncio.TimeoutError:
+        proc.kill()
+        return False
+    return proc.returncode == 0 and Path(dst).exists()
+
+
 async def ptc(flats: list, darks: list, timeout_s: float = 120) -> dict:
     """Analisi del sensore da due flat e due dark con le stesse impostazioni (fs-rawstat --ptc, vedi rawstat.cpp):
     guadagno, rumore di lettura, pieno pozzetto, gamma dinamica."""

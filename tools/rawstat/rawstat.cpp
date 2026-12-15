@@ -1,6 +1,7 @@
 // fs-rawstat: livelli di un'immagine per la calibrazione e l'esposizione automatica di Focus Stack.
 //
 //   fs-rawstat <file>      →  una riga JSON su stdout (exit 0), oppure {"error": "..."} (exit 1)
+//   fs-rawstat --render <raw> <ppm> [--max N]  →  il RAW sviluppato in un PPM, per le anteprime su Linux (vedi render())
 //   fs-rawstat --ptc f1 f2 d1 d2  →  analisi del sensore da due flat e due dark (vedi ptc() più sotto)
 //
 // RAW: LibRaw (stessa versione e stessi sorgenti di Focus Fusion, third_party/LibRaw) senza demosaicizzare:
@@ -8,7 +9,8 @@
 // (bianco − nero), in percentuale. Così 50 % vuol dire «metà della saturazione del sensore», qualunque sia la
 // profondità in bit della fotocamera. I due verdi del Bayer vanno insieme in G.
 //
-// JPEG, PNG, TIFF a 8/16 bit: ImageIO di macOS; i valori sRGB vengono linearizzati con la curva sRGB, quindi la
+// JPEG, PNG, TIFF a 8/16 bit: ImageIO di macOS; altrove JPEG e PNG con stb_image (o ovunque con -DFS_NO_IMAGEIO,
+// per provare quella via sul Mac). I valori sRGB vengono linearizzati con la curva sRGB, quindi la
 // percentuale è una stima ("linear": false nel JSON): la fotocamera applica le sue curve e il suo bilanciamento.
 //
 // Statistiche per canale R, G, B e su tutti i pixel ("all"): media, mediana, percentili 0,5, 99,5, 99,9 e 99,99,
@@ -19,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -31,7 +34,8 @@
 #define STBI_NO_STDIO_FAILURE_STRINGS
 #include "stb_image.h"
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(FS_NO_IMAGEIO)
+#define FS_IMAGEIO 1
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -202,9 +206,35 @@ int stat_raw(const char *path) {
   return 0;
 }
 
-#ifdef __APPLE__
 double srgb_to_linear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
 
+// statistiche di un'immagine RGB con `comp` campioni da 8 o 16 bit per pixel; stride = campioni per riga
+template <class T> int stat_pixels(const T *px, size_t W, size_t H, size_t comp, size_t stride, int bits) {
+  double top = bits == 16 ? 65535.0 : 255.0;
+  std::vector<double> lut((size_t)top + 1);
+  for (size_t i = 0; i < lut.size(); i++) lut[i] = srgb_to_linear(i / top) * 100.0;
+  Acc ch[3], all;
+  double csum = 0; unsigned long long cn = 0;
+  for (size_t y = 0; y < H; y++) {
+    bool crow = y >= H / 4 && y < H * 3 / 4;
+    const T *line = px + y * stride;
+    for (size_t x = 0; x < W; x++) {
+      for (int c = 0; c < 3; c++) {
+        unsigned v = line[x * comp + c];
+        double pct = lut[v];
+        bool burnt = v == (unsigned)top, blk = v == 0;
+        ch[c].add(pct, burnt, blk);
+        all.add(pct, burnt, blk);
+        if (c == 1 && crow && x >= W / 4 && x < W * 3 / 4) { csum += pct; cn++; }
+      }
+    }
+  }
+  std::string extra = ",\"bits\":" + std::to_string(bits);
+  print(bits == 16 ? "rgb16" : "rgb8", false, (int)W, (int)H, ch, all, cn ? csum / cn : NAN, extra);
+  return 0;
+}
+
+#ifdef FS_IMAGEIO
 int stat_image(const char *path) {
   CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, (const UInt8 *)path, strlen(path), false);
   CGImageSourceRef src = url ? CGImageSourceCreateWithURL(url, nullptr) : nullptr;
@@ -225,27 +255,24 @@ int stat_image(const char *path) {
   CGContextDrawImage(ctx, CGRectMake(0, 0, W, H), img);
   CGContextRelease(ctx);
   CGImageRelease(img);
-  double top = bits == 16 ? 65535.0 : 255.0;
-  std::vector<double> lut(bits == 16 ? 65536 : 256);
-  for (size_t i = 0; i < lut.size(); i++) lut[i] = srgb_to_linear(i / top) * 100.0;
-  Acc ch[3], all;
-  double csum = 0; unsigned long long cn = 0;
-  for (size_t y = 0; y < H; y++) {
-    bool crow = y >= H / 4 && y < H * 3 / 4;
-    for (size_t x = 0; x < W; x++) {
-      for (int c = 0; c < 3; c++) {
-        unsigned v = bits == 16 ? ((unsigned short *)(buf.data() + y * stride))[x * 4 + c] : buf[y * stride + x * 4 + c];
-        double pct = lut[v];
-        bool burnt = v == (unsigned)top, blk = v == 0;
-        ch[c].add(pct, burnt, blk);
-        all.add(pct, burnt, blk);
-        if (c == 1 && crow && x >= W / 4 && x < W * 3 / 4) { csum += pct; cn++; }
-      }
-    }
+  return bits == 16 ? stat_pixels((const unsigned short *)buf.data(), W, H, 4, stride / 2, 16)
+                    : stat_pixels((const unsigned char *)buf.data(), W, H, 4, stride, 8);
+}
+#else
+int stat_image(const char *path) {
+  int W, H, comp;
+  if (stbi_is_16_bit(path)) {
+    unsigned short *px = stbi_load_16(path, &W, &H, &comp, 3);
+    if (!px) return fail("formato non riconosciuto");
+    int r = stat_pixels(px, W, H, 3, (size_t)W * 3, 16);
+    stbi_image_free(px);
+    return r;
   }
-  std::string extra = ",\"bits\":" + std::to_string(bits);
-  print(bits == 16 ? "rgb16" : "rgb8", false, (int)W, (int)H, ch, all, cn ? csum / cn : NAN, extra);
-  return 0;
+  unsigned char *px = stbi_load(path, &W, &H, &comp, 3);
+  if (!px) return fail("formato non riconosciuto");
+  int r = stat_pixels(px, W, H, 3, (size_t)W * 3, 8);
+  stbi_image_free(px);
+  return r;
 }
 #endif
 
@@ -410,6 +437,127 @@ int focus_file(const char *path, const double f[4], const std::string &want) {
   if (!tenengrad(g, focus, mean)) return fail("area troppo piccola");
   print_focus("image", focus, mean, g, W, H);
   return 0;
+}
+
+// ---------------- RAW sviluppato per le anteprime (Linux) ----------------
+//
+//   fs-rawstat --render <raw> <ppm> [--max N]
+//
+// Scrive un PPM a 8 bit, già ruotato come lo si vede. Se l'anteprima JPEG incorporata ha (quasi) tutta la risoluzione
+// del sensore si usa quella: è lo sviluppo della fotocamera. Altrimenti (es. Sony, anteprima di 1616 px) si sviluppa il
+// RAW con il bilanciamento della fotocamera, anche per la versione ridotta, così anteprima e piena risoluzione hanno gli
+// stessi colori. La luminosità si porta verso quella dell'anteprima incorporata guardando la mediana e il 99° percentile
+// e prendendo la più scura delle due: con un profilo piatto (S-Log, Cine) la sola mediana schiarirebbe troppo e
+// l'Ispettore mostrerebbe bruciate luci che nel RAW non lo sono.
+struct Rgb {
+  int w = 0, h = 0;
+  std::vector<unsigned char> v;
+};
+
+// dalla disposizione del sensore a quella vista (LibRaw sizes.flip: 3 = 180°, 5 = 90° antiorario, 6 = 90° orario)
+Rgb turned(const unsigned char *px, int W, int H, int flip) {
+  Rgb o;
+  bool swap = flip == 5 || flip == 6;
+  o.w = swap ? H : W; o.h = swap ? W : H;
+  o.v.resize((size_t)W * H * 3);
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      int nx = x, ny = y;
+      if (flip == 3) { nx = W - 1 - x; ny = H - 1 - y; }
+      else if (flip == 6) { nx = H - 1 - y; ny = x; }
+      else if (flip == 5) { nx = y; ny = W - 1 - x; }
+      memcpy(&o.v[((size_t)ny * o.w + nx) * 3], px + ((size_t)y * W + x) * 3, 3);
+    }
+  return o;
+}
+
+// percentile q (0–1) della luminosità, 0–255
+double lum_pctile(const unsigned char *px, size_t n, double q) {
+  std::vector<size_t> h(256, 0);
+  size_t step = n > 2000000 ? n / 1000000 : 1, tot = 0;
+  for (size_t i = 0; i < n; i += step, tot++) h[(54 * px[i * 3] + 183 * px[i * 3 + 1] + 19 * px[i * 3 + 2]) >> 8]++;
+  size_t want = (size_t)(q * tot), acc = 0;
+  for (int i = 0; i < 256; i++) {
+    if (acc + h[i] > want) return i + (h[i] ? (double)(want - acc) / h[i] : 0);
+    acc += h[i];
+  }
+  return 255;
+}
+
+int write_ppm(const char *path, const unsigned char *px, int w, int h) {
+  FILE *f = fopen(path, "wb");
+  if (!f) return fail("impossibile scrivere il file");
+  fprintf(f, "P6\n%d %d\n255\n", w, h);
+  size_t n = (size_t)w * h * 3;
+  bool ok = fwrite(px, 1, n, f) == n;
+  ok = fclose(f) == 0 && ok;
+  if (!ok) return fail("impossibile scrivere il file");
+  printf("{\"width\":%d,\"height\":%d}\n", w, h);
+  return 0;
+}
+
+int render(const char *path, const char *out, int max_px) {
+  std::unique_ptr<LibRaw> rp(new LibRaw);
+  int r = rp->open_file(path);
+  if (r != LIBRAW_SUCCESS) return fail(libraw_strerror(r));
+  const int flip = rp->imgdata.sizes.flip;
+  const int full = std::max(rp->imgdata.sizes.width, rp->imgdata.sizes.height);
+  double ref_mid = 0, ref_high = 0;
+  if (rp->unpack_thumb() == LIBRAW_SUCCESS) {
+    const auto &th = rp->imgdata.thumbnail;
+    int W = 0, H = 0, comp = 0;
+    unsigned char *px = nullptr;
+    bool owned = false;
+    if (th.tformat == LIBRAW_THUMBNAIL_JPEG) {
+      px = stbi_load_from_memory((const unsigned char *)th.thumb, (int)th.tlength, &W, &H, &comp, 3);
+      owned = px != nullptr;
+    } else if (th.tformat == LIBRAW_THUMBNAIL_BITMAP && th.tcolors == 3) {
+      px = (unsigned char *)th.thumb; W = th.twidth; H = th.theight;
+    }
+    if (px && std::max(W, H) >= full * 0.9) {
+      Rgb o = turned(px, W, H, flip);
+      if (owned) stbi_image_free(px);
+      return write_ppm(out, o.v.data(), o.w, o.h);
+    }
+    if (px) {
+      ref_mid = lum_pctile(px, (size_t)W * H, 0.5);
+      ref_high = lum_pctile(px, (size_t)W * H, 0.99);
+      if (owned) stbi_image_free(px);
+    }
+  }
+  if ((r = rp->unpack()) != LIBRAW_SUCCESS) return fail(libraw_strerror(r));
+  auto &p = rp->imgdata.params;
+  p.use_camera_wb = 1;
+  p.no_auto_bright = 1;
+  p.output_bps = 8;
+  p.user_qual = 2;                                   // PPG: veloce e abbastanza fine per guardare i dettagli
+  p.half_size = max_px > 0 && full / 2 >= max_px;
+  if ((r = rp->dcraw_process()) != LIBRAW_SUCCESS) return fail(libraw_strerror(r));
+  libraw_processed_image_t *im = nullptr;
+  double bright = 1;
+  for (int pass = 0; pass < 3; pass++) {
+    if (im) LibRaw::dcraw_clear_mem(im);
+    p.bright = (float)bright;
+    im = rp->dcraw_make_mem_image(&r);
+    if (!im) return fail(libraw_strerror(r));
+    if (im->colors != 3 || im->bits != 8) { LibRaw::dcraw_clear_mem(im); return fail("RAW non a colori"); }
+    size_t n = (size_t)im->width * im->height;
+    if (pass == 2) break;
+    double ratio = 0;                                // rapporto fra i valori a 8 bit; 0 = nessun riferimento affidabile
+    const double q[2] = {0.5, 0.99}, want[2] = {ref_mid, ref_high};
+    for (int i = 0; i < 2; i++) {
+      double have = lum_pctile(im->data, n, q[i]);
+      if (want[i] < 12 || have < 1) continue;        // fondo nero: la mediana non dice niente
+      double k = want[i] / have;
+      if (have >= 254 && want[i] < 254) k = std::min(k, 0.9);   // già bruciato: il rapporto vero è più basso
+      ratio = ratio > 0 ? std::min(ratio, k) : k;
+    }
+    if (ratio <= 0 || std::fabs(ratio - 1) < 0.015) break;
+    bright = std::max(0.25, std::min(16.0, bright * std::pow(ratio, 2.222)));   // gamma BT.709 di LibRaw
+  }
+  r = write_ppm(out, im->data, im->width, im->height);
+  LibRaw::dcraw_clear_mem(im);
+  return r;
 }
 
 // ---------------- inseguimento dell'area (autofocus «segue il soggetto») ----------------
@@ -646,6 +794,10 @@ int main(int argc, char **argv) {
     if (argc - first != 4 || side < 16) return fail("uso: --ptc [--side N] flat1 flat2 dark1 dark2");
     return ptc(argv + first, side);
   }
+  if (argc >= 2 && !strcmp(argv[1], "--render")) {
+    if (argc != 4 && !(argc == 6 && !strcmp(argv[4], "--max"))) return fail("uso: --render raw ppm [--max N]");
+    return render(argv[2], argv[3], argc == 6 ? atoi(argv[5]) : 0);
+  }
   if (argc >= 2 && !strcmp(argv[1], "--track")) {
     // --track ref x0 y0 x1 y1 file [--near dx dy] [--margin m]
     if (argc < 8) return fail("uso: --track ref x0 y0 x1 y1 file [--near dx dy] [--margin m]");
@@ -681,9 +833,5 @@ int main(int argc, char **argv) {
   }
   int r = stat_raw(argv[1]);
   if (r >= 0) return r;
-#ifdef __APPLE__
-  return stat_image(argv[1]);   // non è un RAW: JPEG, PNG, TIFF…
-#else
-  return fail("formato non supportato");
-#endif
+  return stat_image(argv[1]);   // non è un RAW: JPEG, PNG…
 }
